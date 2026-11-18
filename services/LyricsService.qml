@@ -377,7 +377,9 @@ Singleton {
         blockLoading: true
         watchChanges: true
         printErrors: false
-        onFileChanged: reload()
+        // loaded does not change when the content changes, so a new publish
+        // (including one that clears the lyrics) must re-evaluate here too.
+        onFileChanged: { reload(); root._usePublished() }
         onLoadedChanged: root._usePublished()
     }
 
@@ -387,7 +389,7 @@ Singleton {
         blockLoading: true
         watchChanges: true
         printErrors: false
-        onFileChanged: reload()
+        onFileChanged: { reload(); root._usePublished() }
         onLoadedChanged: root._usePublished()
     }
 
@@ -484,8 +486,12 @@ Singleton {
         if (snapshot.key === root._publishedTrackKey && rev <= root._publishedTs)
             return;
         const lines = root._publishedLines(snapshot);
-        if (!lines)
+        if (!lines) {
+            // The app published "no lyrics" (or a different track): drop the
+            // previous lines instead of leaving the old song on the widget.
+            root._clearPublished();
             return;
+        }
         root._publishedTs = rev;
         root._requestSerial++;
         const requestId = String(root._requestSerial);
