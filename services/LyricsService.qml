@@ -24,6 +24,12 @@ Singleton {
     property var lyricsLines: []
     property int activeIndex: -1
     property string status: "idle"
+    // Compensation saved per track in Lotus Tune, published in
+    // lyrics-runtime.json. Positive moves the front forward.
+    property real publishedOffset: 0
+    // The app publishes this next to the position. The widget used to always
+    // paint the word highlights even when karaoke was off in the app.
+    property bool publishedKaraoke: true
 
     readonly property int before: 3
     readonly property int after: 3
@@ -33,6 +39,9 @@ Singleton {
     property int _requestSerial: 0
     property string _latestRequestId: ""
     property string _latestTrackKey: ""
+    // lyrics.json ts: a new publish for the same track (translation,
+    // better word timings) must reach the widget too.
+    property real _publishedTs: 0
     property string _publishedTrackKey: ""
     property var _pendingRequest: null
     property string _runningRequestId: ""
@@ -257,7 +266,8 @@ Singleton {
     readonly property real clockMs: root._anchorMs
     readonly property bool playing: root._playing
     function clockAt(nowMs: real): real {
-        return root._playing ? root._anchorPos + (nowMs - root._anchorMs) / 1000 : root._anchorPos;
+        const adjusted = root._anchorPos + root.publishedOffset;
+        return root._playing ? adjusted + (nowMs - root._anchorMs) / 1000 : adjusted;
     }
 
     function _reanchor(pos: real): void {
@@ -303,8 +313,9 @@ Singleton {
 
     function _estimatedPosition(): real {
         if (!root._playing)
-            return root._anchorPos;
-        return root._anchorPos + (Date.now() - root._anchorMs) / 1000;
+            return root._anchorPos + root.publishedOffset;
+        return root._anchorPos + root.publishedOffset
+            + (Date.now() - root._anchorMs) / 1000;
     }
 
     // Pausing holds where the player says it stopped, not where the last reading left the clock.
@@ -413,6 +424,9 @@ Singleton {
         if (!data || data.status !== "ok" || !(data.lines instanceof Array) || data.lines.length === 0)
             return null;
 
+        root.publishedOffset = Number(runtime.offset || 0);
+        root.publishedKaraoke = runtime.karaoke !== false;
+
         // The app writes the key as "Artist - Title"; _normKey turns the
         // dash into a space, so the two sides have to be joined the same way.
         const key = `${root._normKey(snapshot.artist)} ${root._normKey(snapshot.title)}`.trim();
@@ -434,7 +448,7 @@ Singleton {
             // The stamps go back to enhanced LRC and through readWords: that
             // way the text and the marks line up exactly as with any other
             // source (the marks are character offsets inside the clean text).
-            const body = words.length > 1
+            const body = (root.publishedKaraoke && words.length > 1)
                 ? words.map(w => root._stamp(w.t) + String(w.text ?? "")).join("")
                 : String(line.text ?? "");
             const parsed = LyricsMath.readWords(body);
@@ -452,15 +466,27 @@ Singleton {
     }
 
     // The app has just published (or refreshed) the lyrics of what it plays.
+    function _publishedRevision(): real {
+        if (!publishedLyrics.loaded)
+            return 0;
+        try {
+            return Number(JSON.parse(publishedLyrics.text()).ts || 0);
+        } catch (e) {
+            return 0;
+        }
+    }
+
     function _usePublished(): void {
         if (!root.active)
             return;
         const snapshot = root._snapshot();
-        if (snapshot.key === root._publishedTrackKey)
+        const rev = root._publishedRevision();
+        if (snapshot.key === root._publishedTrackKey && rev <= root._publishedTs)
             return;
         const lines = root._publishedLines(snapshot);
         if (!lines)
             return;
+        root._publishedTs = rev;
         root._requestSerial++;
         const requestId = String(root._requestSerial);
         root._latestRequestId = requestId;
