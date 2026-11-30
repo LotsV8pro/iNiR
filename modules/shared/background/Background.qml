@@ -613,6 +613,7 @@ Scope {
             || !hasFullscreenWindow
             || !(Config.options?.background?.hideWhenFullscreen ?? false)
 
+
         // Workspaces
         property HyprlandMonitor monitor: CompositorService.isHyprland ? Hyprland.monitorFor(modelData) : null
         property list<var> relevantWindows: CompositorService.isHyprland ? HyprlandData.windowList.filter(win => win.monitor == monitor?.id && win.workspace.id >= 0).sort((a, b) => a.workspace.id - b.workspace.id) : []
@@ -1731,6 +1732,22 @@ Scope {
                     }
                 }
 
+                // The clip's own still, under the player: while the two slots
+                // blend their opacities do not add up to one, and every frame in
+                // between let whatever sat under this surface show through. With
+                // the same picture underneath, a loop's blend reads as motion
+                // instead of a hole.
+                Image {
+                    anchors.fill: parent
+                    visible: bgRoot.wallpaperIsVideo && bgRoot.enableAnimation
+                        && !bgRoot.backdropActive && !glyphsLoader.item
+                    source: visible ? Wallpapers.stillUrlFor(bgRoot.wallpaperPathRaw) : ""
+                    fillMode: Wallpapers.imageFillFor(bgRoot.fillMode)
+                    asynchronous: true
+                    cache: true
+                    smooth: true
+                }
+
                 // Video wallpaper (Qt Multimedia)
                 // Two-slot crossfader: a single Video tears down its pipeline on
                 // every source change, so switching between two videos went black
@@ -1786,6 +1803,16 @@ Scope {
                         // See #159 — cap samples to bound fragment shader cost
                         samples: Math.min(33, radius * 2 + 1)
                     }
+                }
+
+                // The widget palette seeds from the wallpaper's mean colour, and a video's still is only its first
+                // frame: this is where the clip is, while it plays, so the seed can follow the picture on screen.
+                // A paused clip keeps reporting nothing and the palette keeps the colour it was left on.
+                Timer {
+                    interval: 5000
+                    repeat: true
+                    running: videoWallpaper.visible && videoWallpaper.shouldPlay
+                    onTriggered: Wallpapers.noteVideoPosition(bgRoot.screenName, videoWallpaper.currentPosition())
                 }
             }
 

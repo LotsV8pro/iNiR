@@ -442,7 +442,8 @@ Singleton {
         powerPlug: "power-plug",
         powerUnplug: "power-unplug",
         pomodoroDone: "alarm-clock-elapsed",
-        timerDone: "alarm-clock-elapsed"
+        timerDone: "alarm-clock-elapsed",
+        calendarEvent: "complete"
     })
 
     // Sound names available in the current theme (feeds settings pickers)
@@ -450,7 +451,7 @@ Singleton {
     onAudioThemeChanged: themeSoundsProc.running = true
     Process {
         id: themeSoundsProc
-        command: ["/bin/sh", "-c", `ls /usr/share/sounds/${root.audioTheme}/stereo/ 2>/dev/null | sed 's/\\.[^.]*$//' | sort -u`]
+        command: ["/bin/sh", "-c", `ls '/usr/share/sounds/${StringUtils.shellSingleQuoteEscape(root.audioTheme)}/stereo/' 2>/dev/null | sed 's/\\.[^.]*$//' | sort -u`]
         stdout: StdioCollector {
             onStreamFinished: root.themeSounds = text.trim().length > 0 ? text.trim().split("\n") : []
         }

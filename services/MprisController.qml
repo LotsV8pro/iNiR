@@ -418,6 +418,30 @@ Singleton {
 		return players[0] ?? null;
 	}
 
+	// Lyrics have nothing to read from a browser: a YouTube or Twitch tab will never have synced words. Lyric surfaces
+	// ask for this instead of activePlayer: it keeps a player that can carry lyrics, and if only a browser is playing
+	// it returns none, so the face says "play something with words" rather than fetching words that do not exist.
+	readonly property MprisPlayer lyricsPlayer: {
+		const _ = _playbackStateVersion;
+		// Lotus Tune publishes the synced words and the karaoke front in
+		// lyrics.json / lyrics-runtime.json. Any other source (browser tab,
+		// another player) has no words, so always prefer Lotus Tune when it
+		// is present, even if another player is loudest right now.
+		for (const candidate of Mpris.players.values) {
+			if (root._isLotusPlayer(candidate)) return candidate;
+		}
+		const current = activePlayer;
+		if (current && !root._isBrowserPlayer(current)) return current;
+		const visible = displayPlayers ?? [];
+		for (let i = 0; i < visible.length; i++) {
+			if (!root._isBrowserPlayer(visible[i]) && visible[i]?.isPlaying) return visible[i];
+		}
+		for (let i = 0; i < visible.length; i++) {
+			if (!root._isBrowserPlayer(visible[i])) return visible[i];
+		}
+		return null;
+	}
+
 	readonly property bool isYtMusicActive: {
 		if (!(Config.options?.ytmusic?.enable ?? false)) return false;
 		if (activePlayer) return _isYtMusicMpv(activePlayer);
@@ -787,6 +811,15 @@ Singleton {
 		return AppSearch.lookupDesktopEntry(id);
 	}
 	function resumeLast(): bool { return AppSearch.launchEntry(root.lastPlayedApp()); }
+
+	function _isLotusPlayer(player): bool {
+		if (!player) return false;
+		const name = (player.dbusName ?? "").toLowerCase();
+		const identity = (player.identity ?? "").toLowerCase();
+		const entry = (player.desktopEntry ?? "").toLowerCase();
+		return name.includes("lotustune") || name.includes("lotus-tune")
+			|| identity.includes("lotus tune") || entry.includes("lotus-tune");
+	}
 
 	function _isBrowserPlayer(player): bool {
 		if (!player) return false;

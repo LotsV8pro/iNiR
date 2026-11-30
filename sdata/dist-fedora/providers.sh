@@ -327,7 +327,7 @@ if ! fc-list | grep -qi "JetBrainsMono Nerd"; then
   log_info "Downloading JetBrains Mono Nerd Font..."
   
   NERD_FONTS_URL="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip"
-  TEMP_DIR="${TMPDIR:-/tmp}/nerdfonts-$$"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nerdfonts.XXXXXX")"
   mkdir -p "$TEMP_DIR"
   
   if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 -o "$TEMP_DIR/JetBrainsMono.zip" "$NERD_FONTS_URL"; then
@@ -352,7 +352,7 @@ mkdir -p "$ICON_DIR"
 if [[ ! -d "$ICON_DIR/WhiteSur-dark" ]]; then
   log_info "Installing WhiteSur icon theme..."
   
-  TEMP_DIR="${TMPDIR:-/tmp}/whitesur-icons-$$"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/whitesur-icons.XXXXXX")"
   mkdir -p "$TEMP_DIR"
   
   if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 -o "$TEMP_DIR/whitesur.tar.gz" \
@@ -378,7 +378,7 @@ fi
 if [[ ! -d "$ICON_DIR/MacTahoe" ]]; then
   log_info "Installing MacTahoe icon theme..."
   
-  TEMP_DIR="${TMPDIR:-/tmp}/mactahoe-icons-$$"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mactahoe-icons.XXXXXX")"
   mkdir -p "$TEMP_DIR"
   
   if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 -o "$TEMP_DIR/mactahoe.tar.gz" \
@@ -403,7 +403,7 @@ tui_info "Installing cursor themes..."
 if [[ ! -d "$ICON_DIR/Bibata-Modern-Classic" ]]; then
   log_info "Installing Bibata cursor theme..."
   
-  TEMP_DIR="${TMPDIR:-/tmp}/bibata-cursors-$$"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bibata-cursors.XXXXXX")"
   mkdir -p "$TEMP_DIR"
   
   # Download Bibata Modern Classic (dark)
@@ -446,7 +446,7 @@ fi
 # Geist (used by default in iNiR)
 if ! fc-list | grep -qi "Geist"; then
   log_info "Downloading Geist font..."
-  TEMP_DIR="${TMPDIR:-/tmp}/geist-font-$$"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/geist-font.XXXXXX")"
   mkdir -p "$TEMP_DIR"
   if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 -o "$TEMP_DIR/geist.zip" \
     "https://github.com/vercel/geist-font/releases/download/v1.8.2/geist-font-v1.8.2.zip"; then
@@ -467,9 +467,18 @@ tui_info "Installing CLI tools..."
 # Starship prompt
 if ! command -v starship &>/dev/null; then
   log_info "Installing Starship prompt..."
-  mkdir -p ~/.local/bin
-  curl -sS --connect-timeout 10 --speed-limit 1024 --speed-time 30 https://starship.rs/install.sh | sh -s -- -y -b ~/.local/bin 2>/dev/null || \
-    log_warning "Could not install Starship"
+  mkdir -p ~/.local/bin "$HOME/.cache/inir"
+  # Verify the installer against a pinned sha256 before running it.
+  local starship_sh="$HOME/.cache/inir/starship-install.sh"
+  local expected='52c64f14a558034ebeb1907ea9364e802b32474576fd3e68265f73bc33cc8fbb'
+  if curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 30 \
+        https://starship.rs/install.sh -o "$starship_sh" \
+     && echo "$expected  $starship_sh" | sha256sum -c - &>/dev/null; then
+    sh "$starship_sh" -s -- -y -b ~/.local/bin 2>/dev/null || \
+      log_warning "Could not install Starship"
+  else
+    log_warning "starship installer failed sha256 verification; not running it"
+  fi
 fi
 
 # Eza is in Fedora repositories; keep the release binary as a derivative/

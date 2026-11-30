@@ -20,8 +20,9 @@ AbstractWidget {
     readonly property bool familyDesign: DesktopWidgetDesign.faceDesign.length > 0
         && (root._designResolved.face || (root.faceOnly && root.widgetSharedDesign === "individual"))
     readonly property bool wearsFamily: DesktopWidgetDesign.faceDesign.length === 0 || root.familyDesign
-    // How this family's widgets read: colours, type, shapes (its part `widgetLook`).
-    readonly property var look: DesktopWidgetLook.look
+    // How this family's widgets read: colours, type, shapes (its part `widgetLook`). Reseeded from this widget's own
+    // screen when the family takes its colour from the wallpaper, so a monitor keeps its hue.
+    readonly property var look: DesktopWidgetLook.lookFor(root)
     // That look is the family's (or it has none): what the family draws over this widget may load.
     readonly property bool lookIn: DesktopWidgetLook.holds(root.look)
     // The Background it sits on; a host with no desktop behind it (the lock) sets these itself.
@@ -711,7 +712,16 @@ AbstractWidget {
     // (his 10-30: light ink vanished on a white wallpaper with adaptation off). The switches keep their colours. A
     // widget with no plate reads it whether it asked or not: the image converter's captions took the scheme's ink and
     // went dark on a dark mountain in light mode.
-    readonly property bool _regionSampling: root.needsColText || root.look.readsRegion(root) || (!root.widgetHasSurface && !root.familyFaced)
+    // A widget wearing the wallpaper palette always reads its own region, even with a plate: the accent comes from the
+    // colours under it, so the reading cannot wait for a widget that would otherwise never ask for one.
+    // A family mode that follows the picture without naming a role per slot ("Wallpaper adaptive") says so here, so
+    // the region is read even when the four configured roles do not spell "wallpaper" out.
+    property bool paletteFollowsWallpaper: false
+    readonly property bool widgetWantsWallpaperPalette: root.paletteFollowsWallpaper
+        || [root.widgetPrimaryRole, root.widgetSecondaryRole,
+        root.widgetTertiaryRole, root.widgetSignalRole].some(role => String(role).startsWith("wallpaper"))
+    readonly property bool _regionSampling: root.needsColText || root.look.readsRegion(root)
+        || root.widgetWantsWallpaperPalette || (!root.widgetHasSurface && !root.familyFaced)
     readonly property bool positionColorAdaptationEnabled: root.look.adaptsToWallpaper
     property color dominantColor: Appearance.colors.colPrimary
     // Wallpaper region brightness (0-1, gamma-encoded luma). -1 = not yet analyzed.
@@ -766,8 +776,20 @@ AbstractWidget {
         // The colour other choices are measured against moves only on a visible change, so the
         // accent picked from it does not hop while the widget slides over similar pixels.
         if (root.regionLuminance < 0 || light !== root.backdropIsLight
-                || Math.abs(lum - root.regionLuminance) > 0.05)
-            root.dominantColor = sample.color
+                || Math.abs(lum - root.regionLuminance) > 0.05) {
+            const ink = Qt.color(sample.color)
+            const chroma = Math.max(ink.r, ink.g, ink.b) - Math.min(ink.r, ink.g, ink.b)
+            // A dark, nearly grey patch has no hue of its own, so the wallpaper roles fell back to a flat accent.
+            // A picture that is mostly black can still have a lit subject: borrow its hue, but keep this region's
+            // brightness for contrast, or the ink stops answering where the wallpaper is actually dark.
+            if (chroma < 0.06) {
+                const wallpaper = Lume.accentOf(root.outputName)
+                if (wallpaper) {
+                    const lit = Qt.color(wallpaper)
+                    root.dominantColor = Qt.hsla(lit.hslHue, lit.hslSaturation, ink.hslLightness, 1)
+                } else root.dominantColor = sample.color
+            } else root.dominantColor = sample.color
+        }
         root.regionLuminance = lum
         root.backdropIsLight = light
         root.backdropIsBright = Lume.lightAfter(lum, root.backdropIsBright, root._brightEnter, root._brightLeave)
@@ -817,6 +839,7 @@ AbstractWidget {
 
     readonly property var widgetPalettePresets: [
         { value: "balanced", label: Translation.tr("Default"), roles: ["primary", "secondary", "tertiary"] },
+        { value: "wallpaper", label: Translation.tr("Wallpaper"), roles: ["wallpaper", "wallpaperSoft", "wallpaperDeep"] },
         { value: "primary", label: Translation.tr("Primary"), roles: ["primary", "primary", "primary"] },
         { value: "secondary", label: Translation.tr("Secondary"), roles: ["secondary", "secondary", "secondary"] },
         { value: "tertiary", label: Translation.tr("Tertiary"), roles: ["tertiary", "tertiary", "tertiary"] }
@@ -824,6 +847,8 @@ AbstractWidget {
 
     function widgetPalettePresetSpec(preset: string): var {
         switch (preset) {
+        case "wallpaper":
+            return { primary: "wallpaper", secondary: "wallpaperSoft", tertiary: "wallpaperDeep", signal: "signal", surface: "surface" };
         case "primary":
             return { primary: "primary", secondary: "primary", tertiary: "primary", signal: "signal", surface: "surface" };
         case "secondary":
@@ -1132,7 +1157,14 @@ AbstractWidget {
         }
     }
 
-    function widgetSemanticSet(role: string): var { return root.look.semanticSet(root, role) }
+    // The wallpaper roles are answered here, before the family's look: a family's semanticSet (IrisWidgetLook in the
+    // hub) maps every role it does not know onto its own accent, so asking it for "wallpaper" returned one fixed
+    // colour for every widget instead of the tone under each one.
+    function widgetSemanticSet(role: string): var {
+        const name = String(role)
+        return name.startsWith("wallpaper") ? root.look.wallpaperSet(root, name)
+            : root.look.semanticSet(root, role)
+    }
 
     function widgetSemanticColor(role: string): color {
         return root.widgetSemanticSet(role).color;

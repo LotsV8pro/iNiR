@@ -149,7 +149,8 @@ if $HAS_CARGO; then
   done
 else
   echo -e "${STY_YELLOW}Cargo not found. Install Rust first:${STY_RST}"
-  echo "  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+  echo "  Download https://sh.rustup.rs, verify its sha256 against the pinned"
+  echo "  value in providers.sh (d890e2fe...), then run: sh rustup-init.sh"
   echo ""
   echo "Then install these packages:"
   for pkg_info in "${CARGO_PACKAGES[@]}"; do
@@ -303,7 +304,7 @@ if $ask; then
     # JetBrains Mono Nerd Font
     if ! fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd"; then
       echo "  Downloading JetBrains Mono Nerd Font..."
-      TEMP_DIR="${TMPDIR:-/tmp}/fonts-$$"
+      TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fonts.XXXXXX")"
       mkdir -p "$TEMP_DIR"
       
       if curl -fsSL -o "$TEMP_DIR/JetBrainsMono.zip" \

@@ -1,0 +1,14 @@
+Personal edits survive `inir update`.
+
+The edits live as commits on local/personal. On shell start, scripts/inir calls
+apply_local_preserve, which runs ~/.local/bin/inir-preserve. That script merges
+local/personal into main. It is outside the checkout so the update payload
+cannot remove it. If files conflict, the merge aborts and HEAD is unchanged.
+
+origin points at LotsV8pro/iNiR, so `inir update` pulls this fork, not upstream.
+To save new local edits: commit them on main, then move local/personal:
+
+  git commit -am "local: <what>"
+  git branch -f local/personal HEAD
+
+Old .bak files and local.patch are kept on disk but are not tracked.

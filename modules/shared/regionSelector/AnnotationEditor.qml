@@ -473,7 +473,7 @@ PanelWindow {
     // Best-effort temp cleanup after cp/wl-copy have had time to read it.
     Process {
         id: cleanupProc
-        command: ["bash", "-c", `sleep 3 && rm -f '${root._outPath}'`]
+        command: ["bash", "-c", `sleep 3 && rm -f '${StringUtils.shellSingleQuoteEscape(root._outPath)}'`]
         onExited: (code) => { if (code !== 0) console.warn("[AnnotationEditor] cleanup exit", code); }
     }
 

@@ -228,9 +228,10 @@ _ensure_spotify_writable() {
         return 0
     fi
 
-    echo "  · Granting write access so Spicetify can patch Spotify…"
-    if _run_may_fail sudo chmod a+wr "$spotify_root" &&
-        _run_may_fail sudo chmod a+wr "$apps_dir" -R; then
+    echo "  · Granting owner write access so Spicetify can patch Spotify…"
+    # Owner-only: a+wr would leave system dirs world-writable.
+    if _run_may_fail sudo chmod u+w "$spotify_root" &&
+        _run_may_fail sudo chmod u+w "$apps_dir" -R; then
         return 0
     fi
 
