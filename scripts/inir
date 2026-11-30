@@ -501,12 +501,11 @@ apply_hub_patches() {
     fi
 }
 
-# inir update copies the payload over the checkout, so local edits to QML and
-# scripts are lost. The saved diff is reapplied here, before Quickshell loads.
+# Personal edits live as a commit on local/personal. Reapply after each update.
+# The script is outside the checkout so an rsync payload cannot remove it.
 apply_local_preserve() {
-    local script="$config_dir/scripts/user-preserve/apply.sh"
-    [[ -x "$script" ]] || return 0
-    "$script" || true
+    command -v inir-preserve >/dev/null 2>&1 || return 0
+    inir-preserve "${HOME}/inir" || true
 }
 
 # --- Stale local Quickshell detection ---------------------------------------
