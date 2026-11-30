@@ -11,14 +11,18 @@ SOURCE_IMG_PATH="$1"
 MODEL="${2:-${GEMINI_WALLPAPER_MODEL:-gemini-2.0-flash}}" # We use the flash variant so it's fast
 WALLPAPER_NAME="$(basename "$SOURCE_IMG_PATH")"
 PROMPT="${3:-${GEMINI_WALLPAPER_PROMPT:-Categorize the wallpaper. Its file name is $WALLPAPER_NAME}}"
-RESIZED_IMG_PATH="/tmp/quickshell/ai/wallpaper.jpg"
+RESIZED_IMG_PATH="$(mktemp /tmp/opencode/wallpaper-XXXXXX.jpg)"
+trap 'rm -f "$RESIZED_IMG_PATH"' EXIT
 
 # Resize image for speed
-mkdir -p "$(dirname "$RESIZED_IMG_PATH")"
 magick "$SOURCE_IMG_PATH" -resize 200x -quality 50 "$RESIZED_IMG_PATH"
 
 # Get API key
-API_KEY=$(secret-tool lookup 'application' 'illogical-impulse' | jq -r '.apiKeys.gemini')
+API_KEY=$(secret-tool lookup 'application' 'illogical-impulse' 2>/dev/null | jq -r '.apiKeys.gemini // empty')
+if [[ -z "$API_KEY" || "$API_KEY" == "null" ]]; then
+    echo "ERROR: Gemini API key not set." >&2
+    exit 1
+fi
 
 # Encode image to base64
 if [[ "$(base64 --version 2>&1)" = *"FreeBSD"* ]]; then
@@ -60,12 +64,15 @@ payload=$(jq -n \
 # echo "$payload" | jq
 
 # Make the request
-response=$(curl "https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent" \
+response=$(curl --fail-with-body --connect-timeout 10 --max-time 60 \
+"https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent" \
 -H "x-goog-api-key: $API_KEY" \
 -H 'Content-Type: application/json' \
 -X POST \
--d "$payload" 2> /dev/null)
-# echo "$response" | jq
+-d "$payload" 2>/dev/null) || { echo "ERROR: Gemini request failed." >&2; exit 1; }
 
-# Write the result
-echo "$response" | jq -r '.candidates[0].content.parts[0].text'
+# Write the result, failing instead of printing "null" on an error response.
+echo "$response" | jq -er '.candidates[0].content.parts[0].text' 2>/dev/null || {
+    echo "ERROR: unexpected Gemini response: $response" >&2
+    exit 1
+}

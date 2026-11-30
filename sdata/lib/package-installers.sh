@@ -317,7 +317,7 @@ install-jetbrains-mono-nerd(){
   log_info "Downloading JetBrains Mono Nerd Font..."
 
   local font_dir="${HOME}/.local/share/fonts"
-  local temp_dir="${TMPDIR:-/tmp}/nerdfonts-$$"
+  local temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nerdfonts.XXXXXX")"
   mkdir -p "$font_dir" "$temp_dir"
 
   if curl -fsSL -o "$temp_dir/JetBrainsMono.zip" \
@@ -341,7 +341,7 @@ install-geist-font(){
   log_info "Downloading Geist font..."
 
   local font_dir="${HOME}/.local/share/fonts"
-  local temp_dir="${TMPDIR:-/tmp}/geist-font-$$"
+  local temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/geist-font.XXXXXX")"
   mkdir -p "$font_dir" "$temp_dir"
 
   if curl -fsSL -o "$temp_dir/geist.zip" \
@@ -391,7 +391,7 @@ install-whitesur-icons(){
 
   log_info "Installing WhiteSur icon theme..."
 
-  local temp_dir="${TMPDIR:-/tmp}/whitesur-icons-$$"
+  local temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/whitesur-icons.XXXXXX")"
   mkdir -p "$temp_dir" "$icon_dir"
 
   if curl -fsSL -o "$temp_dir/whitesur.tar.gz" \
@@ -423,7 +423,7 @@ install-mactahoe-icons(){
 
   log_info "Installing MacTahoe icon theme..."
 
-  local temp_dir="${TMPDIR:-/tmp}/mactahoe-icons-$$"
+  local temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/mactahoe-icons.XXXXXX")"
   mkdir -p "$temp_dir" "$icon_dir"
 
   if curl -fsSL -o "$temp_dir/mactahoe.tar.gz" \
@@ -454,7 +454,7 @@ install-bibata-cursors(){
 
   log_info "Installing Bibata cursor theme..."
 
-  local temp_dir="${TMPDIR:-/tmp}/bibata-cursors-$$"
+  local temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/bibata-cursors.XXXXXX")"
   mkdir -p "$temp_dir" "$icon_dir"
 
   # Download Bibata Modern Classic (dark)
@@ -550,8 +550,16 @@ install-starship(){
 
   log_info "Installing Starship prompt..."
 
-  mkdir -p ~/.local/bin
-  curl -sS https://starship.rs/install.sh | sh -s -- -y -b ~/.local/bin 2>/dev/null
+  mkdir -p ~/.local/bin "$HOME/.cache/inir"
+  # Verify the installer against a pinned sha256 before running it.
+  local starship_sh="$HOME/.cache/inir/starship-install.sh"
+  local expected='52c64f14a558034ebeb1907ea9364e802b32474576fd3e68265f73bc33cc8fbb'
+  if curl -fsSL https://starship.rs/install.sh -o "$starship_sh" \
+     && echo "$expected  $starship_sh" | sha256sum -c - &>/dev/null; then
+    sh "$starship_sh" -s -- -y -b ~/.local/bin 2>/dev/null
+  else
+    log_warning "starship installer failed sha256 verification; not running it"
+  fi
 
   if command -v ~/.local/bin/starship &>/dev/null; then
     log_success "Starship installed"

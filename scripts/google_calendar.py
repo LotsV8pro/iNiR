@@ -44,6 +44,7 @@ def write_token(path, data):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(data, f, indent=2)
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 

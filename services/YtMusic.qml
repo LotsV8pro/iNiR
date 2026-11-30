@@ -860,7 +860,7 @@ Singleton {
     Process {
         id: _ipcProc
         property string commandData
-        command: ["/bin/sh", "-c", "echo '" + commandData + "' | socat - " + root.ipcSocket + " 2>/dev/null"]
+        command: ["/bin/sh", "-c", "echo '" + StringUtils.shellSingleQuoteEscape(commandData) + "' | socat - " + root.ipcSocket + " 2>/dev/null"]
     }
     
     function _sendIpc(cmd): void {

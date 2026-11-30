@@ -14,10 +14,13 @@ if [[ -z "${UNLOCK_PASSWORD}" ]]; then
     read -s UNLOCK_PASSWORD || return
 fi
 
-# Unlock
+# Unlock. Parse KEY=value lines into the environment without eval:
+# the password is attacker-controlled (lockscreen QML), so eval would run code.
 killall -q -u "$(whoami)" gnome-keyring-daemon
-eval $(echo -n "${UNLOCK_PASSWORD}" \
-           | gnome-keyring-daemon --daemonize --login \
-           | sed -e 's/^/export /')
+while IFS= read -r line; do
+    line="${line%;}"
+    [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+    export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+done < <(printf '%s' "$UNLOCK_PASSWORD" | gnome-keyring-daemon --daemonize --login)
 unset UNLOCK_PASSWORD
 echo '' >&2

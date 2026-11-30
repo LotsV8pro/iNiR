@@ -460,6 +460,7 @@ Singleton {
             out.push({
                 time: line.t,
                 text: instrumental ? "" : parsed.text,
+                translation: String(line.tr ?? ""),
                 marks: instrumental ? [] : parsed.marks,
                 end: Number(line.e)
             });

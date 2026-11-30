@@ -501,6 +501,14 @@ apply_hub_patches() {
     fi
 }
 
+# inir update copies the payload over the checkout, so local edits to QML and
+# scripts are lost. The saved diff is reapplied here, before Quickshell loads.
+apply_local_preserve() {
+    local script="$config_dir/scripts/user-preserve/apply.sh"
+    [[ -x "$script" ]] || return 0
+    "$script" || true
+}
+
 # --- Stale local Quickshell detection ---------------------------------------
 # Returns 0 and prints a message if a stale quickshell binary in ~/.local/bin
 # or /usr/local/bin shadows the system package. This is the #1 cause of
@@ -4567,6 +4575,7 @@ case "$command_name" in
             _skip_running_detect=true
             resolve_config_dir
             apply_hub_patches
+            apply_local_preserve
             # Clean helpers orphaned by the previous supervised shell.
             cleanup_orphans
             apply_hot_reload_policy_for_dir "$config_dir"
@@ -4583,6 +4592,7 @@ case "$command_name" in
         # ── Normal run path (manual invocation) ──
         resolve_config_dir
         apply_hub_patches
+        apply_local_preserve
         apply_hot_reload_policy_for_dir "$config_dir"
         apply_shell_scale
         apply_qt_runtime_env

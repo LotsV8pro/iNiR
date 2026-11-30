@@ -192,6 +192,12 @@ config_was_user_modified() {
 
 # Parse shared path metadata
 # Returns: description, app_command, critical_level
+_safe_uninstall_target() {
+    # Reject empty, root, home or cwd before any recursive removal.
+    local t="$1"
+    [[ -n "$t" && "$t" != "/" && "$t" != "$HOME" && "$t" != "." && "$t" != ".." ]]
+}
+
 parse_shared_path_meta() {
     local meta="$1"
     IFS='|' read -r SHARED_DESC SHARED_APP SHARED_LEVEL <<< "$meta"
@@ -524,7 +530,7 @@ uninstall_remove_inir_only() {
     local total=0
     for path in "${!INIR_ONLY_PATHS[@]}"; do
         local ep
-        ep=$(eval echo "$path")
+        ep="${path//\$HOME/$HOME}"
         [[ -e "$ep" ]] && ((total++))
     done
 
@@ -534,17 +540,17 @@ uninstall_remove_inir_only() {
         local idx=0
         for path in "${!INIR_ONLY_PATHS[@]}"; do
             local ep
-            ep=$(eval echo "$path")
+            ep="${path//\$HOME/$HOME}"
             local desc="${INIR_ONLY_PATHS[$path]}"
 
             if [[ -d "$ep" ]]; then
                 ((idx++))
-                rm -rf "$ep"
+                _safe_uninstall_target "$ep" && rm -rf "$ep"
                 echo -e "  ${STY_FAINT}[$idx/$total]${STY_RST} ${STY_RED}✗${STY_RST} Removed: $desc"
                 ((removed++))
             elif [[ -f "$ep" ]]; then
                 ((idx++))
-                rm -f "$ep"
+                _safe_uninstall_target "$ep" && rm -f "$ep"
                 echo -e "  ${STY_FAINT}[$idx/$total]${STY_RST} ${STY_RED}✗${STY_RST} Removed: $desc"
                 ((removed++))
             fi
@@ -598,7 +604,7 @@ uninstall_handle_shared_configs() {
 
     for path in "${!SHARED_PATHS[@]}"; do
         local ep
-        ep=$(eval echo "$path")
+        ep="${path//\$HOME/$HOME}"
         [[ ! -e "$ep" ]] && continue
 
         parse_shared_path_meta "${SHARED_PATHS[$path]}"
@@ -731,9 +737,9 @@ uninstall_handle_shared_configs() {
                 ((kept++))
             else
                 if [[ -d "$ep" ]]; then
-                    rm -rf "$ep"
+                    _safe_uninstall_target "$ep" && rm -rf "$ep"
                 else
-                    rm -f "$ep"
+                    _safe_uninstall_target "$ep" && rm -f "$ep"
                 fi
                 echo -e "    ${STY_RED}✗${STY_RST} Removed"
                 ((removed++))
@@ -749,7 +755,9 @@ uninstall_handle_shared_configs() {
             local reason="${_reason[$ep]}"
             local level="${_level[$ep]}"
             if [[ "$level" == "inir_default" ]]; then
-                [[ -d "$ep" ]] && rm -rf "$ep" || rm -f "$ep"
+                if _safe_uninstall_target "$ep"; then
+                    if [[ -d "$ep" ]]; then rm -rf "$ep"; else rm -f "$ep"; fi
+                fi
                 echo -e "  ${STY_RED}✗${STY_RST} Removed: $desc ($reason)"
                 ((removed++))
             else
@@ -776,7 +784,7 @@ uninstall_handle_quickshell_shared() {
         echo ""
         for path in "${!QUICKSHELL_SHARED[@]}"; do
             local ep
-            ep=$(eval echo "$path")
+            ep="${path//\$HOME/$HOME}"
             local desc="${QUICKSHELL_SHARED[$path]}"
             [[ -e "$ep" ]] && echo -e "  ${STY_YELLOW}⊘${STY_RST} Keeping: $desc"
         done
@@ -790,14 +798,14 @@ uninstall_handle_quickshell_shared() {
             local _removed=0
             for path in "${!QUICKSHELL_SHARED[@]}"; do
                 local ep
-                ep=$(eval echo "$path")
+                ep="${path//\$HOME/$HOME}"
                 local desc="${QUICKSHELL_SHARED[$path]}"
                 if [[ -d "$ep" ]]; then
-                    rm -rf "$ep"
+                    _safe_uninstall_target "$ep" && rm -rf "$ep"
                     echo -e "  ${STY_RED}✗${STY_RST} Removed: $desc"
                     ((_removed++))
                 elif [[ -f "$ep" ]]; then
-                    rm -f "$ep"
+                    _safe_uninstall_target "$ep" && rm -f "$ep"
                     echo -e "  ${STY_RED}✗${STY_RST} Removed: $desc"
                     ((_removed++))
                 fi
@@ -810,7 +818,7 @@ uninstall_handle_quickshell_shared() {
         else
             for path in "${!QUICKSHELL_SHARED[@]}"; do
                 local ep
-                ep=$(eval echo "$path")
+                ep="${path//\$HOME/$HOME}"
                 local desc="${QUICKSHELL_SHARED[$path]}"
                 [[ -e "$ep" ]] && echo -e "  ${STY_YELLOW}⊘${STY_RST} Keeping: $desc"
             done

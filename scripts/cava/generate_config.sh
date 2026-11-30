@@ -12,7 +12,9 @@ case "$1" in
         ;;
 esac
 
-OUTPUT_FILE="${1:-/tmp/cava_config.txt}"
+# Fallback only; CavaService.qml always passes a path under Directories.cache.
+OUTPUT_FILE="${1:-${XDG_RUNTIME_DIR:-/tmp/opencode}/cava_config.txt}"
+umask 077
 FRAMERATE="${2:-60}"
 SENSITIVITY="${3:-100}"
 BARS="${4:-50}"

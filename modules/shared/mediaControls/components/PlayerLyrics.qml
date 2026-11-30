@@ -295,6 +295,26 @@ Item {
                         }
                     }
 
+                    // Translation of the active line, when the app published
+                    // one. It sits under the original and never takes part in
+                    // the karaoke marks.
+                    StyledText {
+                        visible: lineRow.isActive
+                                 && String(lineRow.modelData.translation ?? "") !== ""
+                        width: parent.width
+                        anchors.top: plainLine.bottom
+                        anchors.topMargin: 2
+                        horizontalAlignment: root.textAlignment
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        text: String(lineRow.modelData.translation ?? "")
+                        renderType: Text.QtRendering
+                        font.pixelSize: Math.max(11, Math.round(root.baseSize * 0.62))
+                        color: root.textColor
+                        opacity: 0.85
+                    }
+
                     // Every line that is not being sung: one Text, no more.
                     StyledText {
                         id: plainLine

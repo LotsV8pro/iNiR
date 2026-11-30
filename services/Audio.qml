@@ -451,7 +451,7 @@ Singleton {
     onAudioThemeChanged: themeSoundsProc.running = true
     Process {
         id: themeSoundsProc
-        command: ["/bin/sh", "-c", `ls /usr/share/sounds/${root.audioTheme}/stereo/ 2>/dev/null | sed 's/\\.[^.]*$//' | sort -u`]
+        command: ["/bin/sh", "-c", `ls '/usr/share/sounds/${StringUtils.shellSingleQuoteEscape(root.audioTheme)}/stereo/' 2>/dev/null | sed 's/\\.[^.]*$//' | sort -u`]
         stdout: StdioCollector {
             onStreamFinished: root.themeSounds = text.trim().length > 0 ? text.trim().split("\n") : []
         }

@@ -1,0 +1,16 @@
+Local edits survive `inir update`.
+
+inir update rsyncs the payload over ~/.config/quickshell/inir. It overwrites
+edited QML and scripts. This folder keeps a git diff of those edits and
+reapplies it on shell start, before Quickshell loads.
+
+Files
+  local.patch  git diff against fork/main, one hunk per file
+  apply.sh     reapplies the patch per file; a stale hunk skips only itself
+
+Refresh the patch after editing anything locally:
+  cd ~/inir
+  git diff > scripts/user-preserve/local.patch
+
+The 2 karaoke commits on main are commits, not worktree edits. git pull from
+fork/main keeps them. Only uncommitted edits need this patch.

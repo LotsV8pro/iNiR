@@ -269,10 +269,19 @@ ensure_rust_toolchain() {
   command -v cargo &>/dev/null && return 0
 
   log_info "Rust is required for this source fallback — installing via rustup..."
-  if curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y; then
-    source "$HOME/.cargo/env"
-    command -v cargo &>/dev/null
-    return $?
+  # Verify the installer against a pinned sha256 before running it.
+  local rustup_sh="$HOME/.cache/inir/rustup-init.sh"
+  local expected='d890e2fef6fa991b19cde2e608199bc1dca4e37f41f884edf8849ff693048de6'
+  mkdir -p "$(dirname "$rustup_sh")"
+  if curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$rustup_sh" \
+     && echo "$expected  $rustup_sh" | sha256sum -c - &>/dev/null; then
+    if sh "$rustup_sh" -s -- -y; then
+      source "$HOME/.cargo/env"
+      command -v cargo &>/dev/null
+      return $?
+    fi
+  else
+    log_warning "rustup installer failed sha256 verification; not running it"
   fi
 
   log_warning "Could not install Rust toolchain"
@@ -404,7 +413,7 @@ if ! command -v gum &>/dev/null; then
   GUM_DEB_URL=$(curl -s "https://api.github.com/repos/charmbracelet/gum/releases/latest" | \
     jq -r ".assets[] | select(.name | test(\"_${ARCH}.deb$\")) | .browser_download_url" | head -1)
   if [[ -n "$GUM_DEB_URL" && "$GUM_DEB_URL" != "null" ]]; then
-    TEMP_DEB="${TMPDIR:-/tmp}/gum-$$.deb"
+    TEMP_DEB="$(mktemp "${TMPDIR:-/tmp}/gum.XXXXXX.deb")"
     if curl -fsSL -o "$TEMP_DEB" "$GUM_DEB_URL"; then
       sudo dpkg -i "$TEMP_DEB" 2>/dev/null || sudo apt install -f -y
       rm -f "$TEMP_DEB"
@@ -538,7 +547,7 @@ if ${INSTALL_FONTS:-true}; then
       jq -r '.assets[] | select(.name | test("debian.*amd64.deb$")) | .browser_download_url' | head -1)
     
     if [[ -n "$DARKLY_DEB_URL" && "$DARKLY_DEB_URL" != "null" ]]; then
-      TEMP_DEB="${TMPDIR:-/tmp}/darkly-$$.deb"
+      TEMP_DEB="$(mktemp "${TMPDIR:-/tmp}/darkly.XXXXXX.deb")"
       curl -fsSL -o "$TEMP_DEB" "$DARKLY_DEB_URL"
       sudo dpkg -i "$TEMP_DEB" || sudo apt install -f -y
       rm -f "$TEMP_DEB"
@@ -560,7 +569,7 @@ if ${INSTALL_FONTS:-true}; then
       jq -r '.assets[] | select(.name | test("adw-gtk3.*\\.tar\\.xz$")) | .browser_download_url' | head -1)
     
     if [[ -n "$ADW_GTK3_URL" && "$ADW_GTK3_URL" != "null" ]]; then
-      TEMP_DIR="${TMPDIR:-/tmp}/adw-gtk3-$$"
+      TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/adw-gtk3.XXXXXX")"
       mkdir -p "$TEMP_DIR"
       
       if curl -fsSL -o "$TEMP_DIR/adw-gtk3.tar.xz" "$ADW_GTK3_URL"; then
@@ -583,7 +592,7 @@ if ${INSTALL_FONTS:-true}; then
       jq -r '.assets[] | select(.name | test("fonts-twemoji-svginot.*_all.deb$")) | .browser_download_url' | head -1)
     
     if [[ -n "$TWEMOJI_DEB_URL" && "$TWEMOJI_DEB_URL" != "null" ]]; then
-      TEMP_DEB="${TMPDIR:-/tmp}/twemoji-$$.deb"
+      TEMP_DEB="$(mktemp "${TMPDIR:-/tmp}/twemoji.XXXXXX.deb")"
       if curl -fsSL -o "$TEMP_DEB" "$TWEMOJI_DEB_URL"; then
         sudo dpkg -i "$TEMP_DEB" || sudo apt install -f -y
         rm -f "$TEMP_DEB"
@@ -603,7 +612,7 @@ if ${INSTALL_SCREENCAPTURE:-true}; then
     log_info "Installing swappy from source..."
     sudo apt install $installflags libgtk-3-dev libcairo2-dev libpango1.0-dev scdoc 2>/dev/null || true
     
-    SWAPPY_BUILD_DIR="${TMPDIR:-/tmp}/swappy-build-$$"
+    SWAPPY_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/swappy-build.XXXXXX")"
     if git clone https://github.com/jtheoof/swappy.git "$SWAPPY_BUILD_DIR" 2>/dev/null; then
       cd "$SWAPPY_BUILD_DIR"
       if meson setup build && ninja -C build; then
@@ -784,7 +793,7 @@ if ! command -v xwayland-satellite &>/dev/null; then
     libclang-dev 2>/dev/null || true
   
   # xwayland-satellite is not on crates.io, must compile from source
-  XWSAT_BUILD_DIR="${TMPDIR:-/tmp}/xwayland-satellite-build-$$"
+  XWSAT_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/xwayland-satellite-build.XXXXXX")"
   if git clone https://github.com/Supreeeme/xwayland-satellite.git "$XWSAT_BUILD_DIR"; then
     cd "$XWSAT_BUILD_DIR"
     if cargo build --release; then
@@ -812,7 +821,7 @@ if ! command -v awww &>/dev/null; then
   # awww needs libxkbcommon and lz4
   sudo apt install $installflags libxkbcommon-dev liblz4-dev 2>/dev/null || true
 
-  AWWW_BUILD_DIR="${TMPDIR:-/tmp}/awww-build-$$"
+  AWWW_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/awww-build.XXXXXX")"
   if git clone https://codeberg.org/LGFae/awww.git "$AWWW_BUILD_DIR"; then
     cd "$AWWW_BUILD_DIR"
     if cargo build --release; then
@@ -868,7 +877,7 @@ if ! command -v hyprpicker &>/dev/null; then
   # Compile hyprutils if not available
   if [[ "$HYPRUTILS_INSTALLED" == "false" ]]; then
     log_info "hyprutils not found, compiling from source..."
-    HYPRUTILS_BUILD_DIR="${TMPDIR:-/tmp}/hyprutils-build-$$"
+    HYPRUTILS_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hyprutils-build.XXXXXX")"
     
     if git clone --depth 1 https://github.com/hyprwm/hyprutils.git "$HYPRUTILS_BUILD_DIR" 2>/dev/null; then
       cd "$HYPRUTILS_BUILD_DIR"
@@ -885,7 +894,7 @@ if ! command -v hyprpicker &>/dev/null; then
   
   # Now compile hyprpicker
   if [[ "$HYPRUTILS_INSTALLED" == "true" ]]; then
-    HYPRPICKER_BUILD_DIR="${TMPDIR:-/tmp}/hyprpicker-build-$$"
+    HYPRPICKER_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hyprpicker-build.XXXXXX")"
     
     if git clone --depth 1 https://github.com/hyprwm/hyprpicker.git "$HYPRPICKER_BUILD_DIR" 2>/dev/null; then
       cd "$HYPRPICKER_BUILD_DIR"
@@ -993,7 +1002,7 @@ if ! quickshell_installed_compatible; then
     done
   }
   
-  QUICKSHELL_BUILD_DIR="${TMPDIR:-/tmp}/quickshell-build-$$"
+  QUICKSHELL_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/quickshell-build.XXXXXX")"
   
   log_info "Cloning Quickshell..."
   if git clone --depth 1 --branch v0.3.1 --recursive https://github.com/quickshell-mirror/quickshell.git "$QUICKSHELL_BUILD_DIR"; then
@@ -1036,7 +1045,7 @@ if ! command -v cava &>/dev/null; then
     automake \
     libtool 2>/dev/null || true
   
-  CAVA_BUILD_DIR="${TMPDIR:-/tmp}/cava-build-$$"
+  CAVA_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cava-build.XXXXXX")"
   if git clone https://github.com/karlstav/cava.git "$CAVA_BUILD_DIR"; then
     cd "$CAVA_BUILD_DIR"
     if ./autogen.sh && ./configure && make -j$(nproc); then
@@ -1061,7 +1070,7 @@ mkdir -p "$ICON_DIR"
 if [[ ! -d "$ICON_DIR/WhiteSur-dark" ]]; then
   log_info "Installing WhiteSur icon theme..."
   
-  TEMP_DIR="${TMPDIR:-/tmp}/whitesur-icons-$$"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/whitesur-icons.XXXXXX")"
   mkdir -p "$TEMP_DIR"
   
   if curl -fsSL -o "$TEMP_DIR/whitesur.tar.gz" \
@@ -1084,7 +1093,7 @@ fi
 if [[ ! -d "$ICON_DIR/MacTahoe" ]]; then
   log_info "Installing MacTahoe icon theme..."
   
-  TEMP_DIR="${TMPDIR:-/tmp}/mactahoe-icons-$$"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mactahoe-icons.XXXXXX")"
   mkdir -p "$TEMP_DIR"
   
   if curl -fsSL -o "$TEMP_DIR/mactahoe.tar.gz" \
@@ -1116,7 +1125,7 @@ if [[ ! -d "$CURSOR_DIR/Bibata-Modern-Classic" ]]; then
     jq -r '.assets[] | select(.name | test("Bibata-Modern-Classic.tar.xz$")) | .browser_download_url' | head -1)
   
   if [[ -n "$BIBATA_URL" && "$BIBATA_URL" != "null" ]]; then
-    TEMP_DIR="${TMPDIR:-/tmp}/bibata-$$"
+    TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bibata.XXXXXX")"
     mkdir -p "$TEMP_DIR"
     
     if curl -fsSL -o "$TEMP_DIR/bibata.tar.xz" "$BIBATA_URL"; then
@@ -1136,7 +1145,7 @@ if [[ ! -d "$CURSOR_DIR/Bibata-Modern-Ice" ]]; then
     jq -r '.assets[] | select(.name | test("Bibata-Modern-Ice.tar.xz$")) | .browser_download_url' | head -1)
   
   if [[ -n "$BIBATA_URL" && "$BIBATA_URL" != "null" ]]; then
-    TEMP_DIR="${TMPDIR:-/tmp}/bibata-ice-$$"
+    TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bibata-ice.XXXXXX")"
     mkdir -p "$TEMP_DIR"
     
     if curl -fsSL -o "$TEMP_DIR/bibata.tar.xz" "$BIBATA_URL"; then
@@ -1156,7 +1165,7 @@ if [[ ! -d "$CURSOR_DIR/capitaine-cursors-light" ]]; then
     jq -r '.assets[] | select(.name == "Linux.zip") | .browser_download_url' | head -1)
   
   if [[ -n "$CAPITAINE_URL" && "$CAPITAINE_URL" != "null" ]]; then
-    TEMP_DIR="${TMPDIR:-/tmp}/capitaine-$$"
+    TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/capitaine.XXXXXX")"
     mkdir -p "$TEMP_DIR"
     
     if curl -fsSL -o "$TEMP_DIR/capitaine.zip" "$CAPITAINE_URL"; then

@@ -13,7 +13,7 @@ import qs.services
  */
 Singleton {
     id: root
-    property string emojiScriptPath: `${Directories.scriptsPath}/emoji/emoji-data.sh`
+    property string emojiScriptPath: `${Directories.scriptsPath}/emoji/emoji-data.txt`
 	property string lineBeforeData: "### DATA ###"
     property list<var> list
 

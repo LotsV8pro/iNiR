@@ -607,7 +607,7 @@ if ! fc-list | grep -qi "JetBrainsMono Nerd"; then
   log_info "Downloading JetBrains Mono Nerd Font..."
   
   NERD_FONTS_URL="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip"
-  TEMP_DIR="${TMPDIR:-/tmp}/nerdfonts-$$"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nerdfonts.XXXXXX")"
   mkdir -p "$TEMP_DIR"
   
   if curl -fsSL -o "$TEMP_DIR/JetBrainsMono.zip" "$NERD_FONTS_URL"; then
