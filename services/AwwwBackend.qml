@@ -245,6 +245,12 @@ Singleton {
         return supportsFillMode(fillModeValue)
     }
 
+    property bool started: false
+    function start(): void {
+        root.started = true
+        root.forceSync()
+    }
+
     function scheduleSync(): void {
         syncDebounce.restart()
     }
