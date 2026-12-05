@@ -36,6 +36,7 @@ singleton FontSyncService 1.0 FontSyncService.qml
 singleton GameMode 1.0 GameMode.qml
 singleton GamePerformanceService 1.0 GamePerformanceService.qml
 singleton GlobalActions 1.0 GlobalActions.qml
+HyprlandData 1.0 HyprlandData.qml
 singleton Hyprsunset 1.0 Hyprsunset.qml
 singleton Hub 1.0 Hub.qml
 singleton IconThemeService 1.0 IconThemeService.qml
