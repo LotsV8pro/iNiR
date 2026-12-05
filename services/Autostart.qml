@@ -11,7 +11,13 @@ import Quickshell.Io
  * Autostart manager for niri (and Umbriel, whose `[general] autostart` array in
  * ~/.config/umbriel/config.d/50-startup.toml holds the same managed section, one
  * quoted command per line: Umbriel replaces an array a later include sets, so
- * the section lives inside the one array, never in a file of its own).
+ * the section lives inside the one array, never in a file of its own), and for
+ * Hyprland, whose ~/.config/hypr/config.d/50-startup.lua holds it inside the
+ * `hl.on("hyprland.start", …)` handler, one `hl.exec_cmd("…")` per line: Lua at
+ * the top level of a config file runs again on every reload.
+ *
+ * On Rin, whose session starts xdg-desktop-autostart.target, each managed entry is a desktop file in
+ * ~/.config/autostart (see the Rin section below).
  *
  * Source of truth is the niri startup file
  *   ~/.config/niri/config.d/50-startup.kdl
@@ -49,17 +55,23 @@ Singleton {
 
     // ── Paths / environment ──────────────────────────────────────────────
 
-    readonly property bool isNiri: CompositorService.isNiri
+    readonly property bool rin: CompositorService.isRin
+    // iNiR manages login apps on Niri and Umbriel (their startup file) and on Rin (XDG autostart).
+    readonly property bool supported: CompositorService.isNiri || root.rin
+    // The name the families read; it means `supported`.
+    readonly property bool isNiri: root.supported
     // Umbriel's TOML: entries are array strings, comments start with #.
     readonly property bool toml: CompositorService.isUmbriel
-    readonly property string _comment: toml ? "#" : "//"
+    readonly property bool lua: CompositorService.isHyprland
+    readonly property string _comment: toml ? "#" : lua ? "--" : "//"
 
     readonly property string startupDir: {
+        if (root.rin) return `${Directories.configPath}/autostart`
         const home = Directories.homePath ?? ""
-        return home.length === 0 ? "" : `${home}/.config/${root.toml ? "umbriel" : "niri"}/config.d`
+        return home.length === 0 ? "" : `${home}/.config/${root.toml ? "umbriel" : root.lua ? "hypr" : "niri"}/config.d`
     }
-    readonly property string startupFilePath: startupDir.length === 0 ? ""
-        : `${startupDir}/50-startup.${root.toml ? "toml" : "kdl"}`
+    readonly property string startupFilePath: root.rin ? root.startupDir : startupDir.length === 0 ? ""
+        : `${startupDir}/50-startup.${root.toml ? "toml" : root.lua ? "lua" : "kdl"}`
 
     readonly property string beginMarker: `${_comment} >>> inir-managed-autostart >>>`
     readonly property string endMarker: `${_comment} <<< inir-managed-autostart <<<`
@@ -95,9 +107,18 @@ Singleton {
             root.status = root.isNiri ? "read" : "notniri"
             if (root.isNiri) root.reload()
         }
+        function onIsRinChanged() {
+            root.status = root.isNiri ? "read" : "notniri"
+            if (root.isNiri) root.reload()
+        }
     }
 
     function reload(): void {
+        if (root.rin) {
+            rinReader.running = false
+            rinReader.running = true
+            return
+        }
         if (!isNiri || startupFilePath.length === 0) {
             root.status = isNiri ? "missing" : "notniri"
             return
@@ -137,9 +158,23 @@ Singleton {
         return tokens.length > 0 ? { tokens: tokens, enabled: enabled, raw: String(rawLine ?? "").trim() } : null
     }
 
+    function _luaTokens(rawLine): var {
+        let line = String(rawLine ?? "").trim()
+        let enabled = true
+        if (line.startsWith("--")) {
+            enabled = false
+            line = line.replace(/^--/, "").trim()
+        }
+        const m = line.match(/^hl\.exec_cmd\("((?:[^"\\]|\\.)*)"\)\s*$/)
+        if (!m) return null
+        const tokens = _unescape(m[1]).split(/\s+/).filter(t => t.length > 0)
+        return tokens.length > 0 ? { tokens: tokens, enabled: enabled, raw: String(rawLine ?? "").trim() } : null
+    }
+
     // Extract the quoted tokens of a spawn line. Returns [] if not a spawn line.
     function _spawnTokens(rawLine): var {
         if (root.toml) return _tomlTokens(rawLine)
+        if (root.lua) return _luaTokens(rawLine)
         let line = String(rawLine ?? "").trim()
         if (line.length === 0) return null
         let enabled = true
@@ -205,6 +240,17 @@ Singleton {
                 tail = lines.slice(close).join("\n")
             }
             managedText = ""
+        } else if (root.lua) {
+            const open = lines.findIndex(l => /^\s*hl\.on\(\s*"hyprland\.start"/.test(l))
+            const close = open < 0 ? -1 : lines.findIndex((l, i) => i > open && /^end\)\s*$/.test(l))
+            if (close < 0) {
+                head = (content ?? "") + "\nhl.on(\"hyprland.start\", function()"
+                tail = "end)\n"
+            } else {
+                head = lines.slice(0, close).join("\n")
+                tail = lines.slice(close).join("\n")
+            }
+            managedText = ""
         } else {
             // First run: no markers. Head = whole file, markers appended on write.
             head = content ?? ""
@@ -219,8 +265,10 @@ Singleton {
         const entries = []
         const mlines = managedText.split("\n")
         const appRe = root.toml ? /^"gtk-launch\s+((?:[^"\\\s]|\\.)+)"\s*,?\s*$/
+                    : root.lua ? /^hl\.exec_cmd\("gtk-launch\s+((?:[^"\\\s]|\\.)+)"\)\s*$/
                                 : /^spawn-at-startup\s+"gtk-launch"\s+"((?:[^"\\]|\\.)*)"\s*$/
         const cmdRe = root.toml ? /^"((?:[^"\\]|\\.)*)"\s*,?\s*$/
+                    : root.lua ? /^hl\.exec_cmd\("((?:[^"\\]|\\.)*)"\)\s*$/
                                 : /^spawn-sh-at-startup\s+"((?:[^"\\]|\\.)*)"\s*$/
         for (let i = 0; i < mlines.length; i++) {
             let line = mlines[i].trim()
@@ -264,7 +312,7 @@ Singleton {
 
     function _serialize(): string {
         const lines = []
-        const indent = root.toml ? "  " : ""
+        const indent = root.toml ? "  " : root.lua ? "    " : ""
         lines.push(indent + beginMarker)
         lines.push(indent + sectionHeader)
         for (let i = 0; i < root.entries.length; i++) {
@@ -274,6 +322,9 @@ Singleton {
                 // Umbriel runs each with /bin/sh -c.
                 const command = e.type === "app" ? `gtk-launch ${e.desktopId ?? ""}` : (e.command ?? "")
                 lines.push(`  ${prefix}"${_escape(command)}",`)
+            } else if (root.lua) {
+                const command = e.type === "app" ? `gtk-launch ${e.desktopId ?? ""}` : (e.command ?? "")
+                lines.push(`    ${prefix}hl.exec_cmd("${_escape(command)}")`)
             } else if (e.type === "app") {
                 const id = _escape(e.desktopId ?? "")
                 lines.push(`${prefix}spawn-at-startup "gtk-launch" "${id}"`)
@@ -290,7 +341,7 @@ Singleton {
         out += section + "\n"
         // Tail: ensure it starts on its own line and ends with a newline.
         if (root._tail.length > 0) {
-            if (!root._tail.startsWith("\n") && !root.toml) out += "\n"
+            if (!root._tail.startsWith("\n") && !root.toml && !root.lua) out += "\n"
             out += root._tail
             if (!out.endsWith("\n")) out += "\n"
         }
@@ -298,6 +349,10 @@ Singleton {
     }
 
     function _write(): void {
+        if (root.rin) {
+            root._writeRin()
+            return
+        }
         if (!isNiri || startupFilePath.length === 0) {
             root.status = isNiri ? "missing" : "notniri"
             return
@@ -377,7 +432,7 @@ Singleton {
     function isAppExternal(app): bool {
         const lines = root.externalLines ?? []
         for (let i = 0; i < lines.length; i++) {
-            if (lines[i].enabled && _appMatchesTokens(app, lines[i].tokens))
+            if (lines[i].enabled && (lines[i].id === String(app.id ?? "").toLowerCase() || _appMatchesTokens(app, lines[i].tokens)))
                 return true
         }
         return false
@@ -420,7 +475,8 @@ Singleton {
 
     // ── IPC (scripts / keybinds) ────────────────────────────────
 
-    /// Niri login autostart manager. Reads and writes the managed section of `~/.config/niri/config.d/50-startup.kdl`
+    /// Login autostart manager. On Rin each entry is a desktop file in `~/.config/autostart`; on Umbriel and Hyprland the
+    /// managed section sits in their `config.d/50-startup` file; on Niri: Reads and writes the managed section of `~/.config/niri/config.d/50-startup.kdl`
     /// (delimited by `// >>> inir-managed-autostart >>>` / `// <<< inir-managed-autostart <<<`). Base iNiR lines and
     /// any hand-written `spawn-at-startup` lines outside the markers are preserved verbatim; toggling an entry
     /// comments the line out instead of deleting it. Safe no-op on non-Niri compositors (the page shows a guard
@@ -431,7 +487,7 @@ Singleton {
     /// and shown as "External" (read-only) in the list.
     IpcHandler {
         target: "autostart"
-        /// Return `<compositor>|<path>|<managedCount>|<externalCount>|<state>` (compositor: niri, umbriel or other)
+        /// Return `<compositor>|<path>|<managedCount>|<externalCount>|<state>` (compositor: niri, umbriel, hyprland, rin or other)
         function status(): string {
             return `${root.isNiri ? CompositorService.compositor : "other"}|${root.startupFilePath}|${root.entries.length}|${root.externalLines.length}|${root.status}`
         }
@@ -457,6 +513,103 @@ Singleton {
         }
     }
 
+    // ── Rin: XDG autostart ───────────────────────────────────────────────
+    // Rin's session starts xdg-desktop-autostart.target, so each managed entry is its own desktop file,
+    // ~/.config/autostart/inir-autostart-NNN.desktop, marked X-iNiR-Autostart; a disabled one carries Hidden=true.
+    // A command runs from base64 through sh: systemd's generator reads `$` and `\` in Exec its own way. Every
+    // other desktop file there is external.
+    readonly property string rinPrefix: "inir-autostart-"
+    property bool _rinAgain: false
+
+    function _desktopValue(s): string {
+        return String(s ?? "").replace(/\\/g, "\\\\").replace(/\n/g, "\\n")
+    }
+
+    function _desktopText(s): string {
+        return String(s ?? "").replace(/\\(.)/g, (_, c) => c === "n" ? "\n" : c === "t" ? "\t" : c === "s" ? " " : c)
+    }
+
+    function _applyRin(listing): void {
+        const entries = []
+        const external = []
+        for (const chunk of String(listing ?? "").split("\x1e")) {
+            const lines = chunk.split("\n")
+            const name = String(lines.shift() ?? "").trim()
+            if (!name.endsWith(".desktop")) continue
+            const keys = {}
+            let group = ""
+            for (const line of lines) {
+                const t = line.trim()
+                if (t.startsWith("[")) { group = t; continue }
+                const eq = t.indexOf("=")
+                if (group !== "[Desktop Entry]" || eq <= 0) continue
+                const key = t.slice(0, eq).trim()
+                if (keys[key] === undefined) keys[key] = t.slice(eq + 1).trim()
+            }
+            const enabled = keys["Hidden"] !== "true" && keys["X-GNOME-Autostart-enabled"] !== "false"
+            const kind = name.startsWith(root.rinPrefix) ? keys["X-iNiR-Autostart"] : undefined
+            if (kind === "app") {
+                entries.push({ type: "app", desktopId: root._desktopText(keys["X-iNiR-App"]), enabled: enabled })
+            } else if (kind === "command") {
+                entries.push({ type: "command", command: root._desktopText(keys["X-iNiR-Command"]), enabled: enabled })
+            } else {
+                const tokens = root._desktopText(keys["Exec"]).replace(/%[a-zA-Z%]/g, "").replace(/"/g, "")
+                    .split(/\s+/).filter(t => t.length > 0)
+                external.push({ tokens: tokens, enabled: enabled, raw: name, id: name.replace(/\.desktop$/, "").toLowerCase() })
+            }
+        }
+        root.entries = entries
+        root.externalLines = external
+        root.ready = true
+        root.status = "read"
+        _log("[Autostart] Read", entries.length, "managed +", external.length, "external autostart files")
+    }
+
+    function _writeRin(): void {
+        if (rinWriter.running) {
+            root._rinAgain = true
+            return
+        }
+        const args = []
+        for (const e of root.entries) {
+            const app = e.type === "app"
+            const what = String((app ? e.desktopId : e.command) ?? "")
+            const name = app ? (DesktopEntries.byId(what)?.name ?? what) : what
+            args.push(app ? "app" : "command", what, root._desktopValue(what), root._desktopValue(name), e.enabled ? "" : "Hidden=true")
+        }
+        rinWriter.command = ["/bin/sh", "-c", root.rinWrite, "sh", root.startupDir].concat(args)
+        rinWriter.running = true
+    }
+
+    // $1: the folder, then five words an entry: kind, what it starts, the same as a desktop value, its name, Hidden=true or "".
+    readonly property string rinWrite: 'dir=$1; shift; mkdir -p "$dir" || exit 1; rm -f "$dir"/inir-autostart-*.desktop; i=0; '
+        + 'while [ $# -ge 5 ]; do i=$((i + 1)); f="$dir/inir-autostart-$(printf %03d "$i").desktop"; '
+        + 'if [ "$1" = app ]; then run="gtk-launch $2"; key="X-iNiR-App=$3"; '
+        + 'else run="sh -c \\"echo $(printf %s "$2" | base64 -w0) | base64 -d | sh\\""; key="X-iNiR-Command=$3"; fi; '
+        + 'printf "[Desktop Entry]\\nType=Application\\nName=%s\\nExec=%s\\nX-iNiR-Autostart=%s\\n%s\\n" "$4" "$run" "$1" "$key" > "$f" || exit 1; '
+        + '[ -z "$5" ] || printf "%s\\n" "$5" >> "$f"; shift 5; done'
+
+    Process {
+        id: rinReader
+        command: ["/bin/sh", "-c", 'for f in "$1"/*.desktop; do [ -f "$f" ] || continue; printf "\\036%s\\n" "${f##*/}"; cat "$f"; echo; done', "sh", root.startupDir]
+        stdout: StdioCollector {
+            onStreamFinished: root._applyRin(text)
+        }
+    }
+
+    Process {
+        id: rinWriter
+        onExited: exitCode => {
+            if (exitCode !== 0) root.status = "write"
+            if (root._rinAgain) {
+                root._rinAgain = false
+                root._writeRin()
+            } else {
+                root.reload()
+            }
+        }
+    }
+
     // ── File I/O ─────────────────────────────────────────────────────────
 
     FileView {
@@ -468,11 +621,7 @@ Singleton {
             _log("[Autostart] file changed externally, reloading")
             startupFileView.reload()
         }
-        onLoadedChanged: {
-            if (startupFileView.loaded) {
-                root._applyParsed(startupFileView.text())
-            }
-        }
+        onLoaded: root._applyParsed(startupFileView.text())
         onLoadFailed: {
             root.ready = true
             root.status = "missing"

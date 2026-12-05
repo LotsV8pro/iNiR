@@ -35,7 +35,11 @@ Rectangle {
     on_WinHChanged: root.placeOnScreen()
     onXChanged: root.placeOnScreen()
     onYChanged: root.placeOnScreen()
-    Component.onCompleted: Qt.callLater(root.placeOnScreen)
+    Timer {
+        interval: 0
+        running: root._win !== null
+        onTriggered: root.placeOnScreen()
+    }
 
     function _origin(w): point {
         const sw = w.screen?.width ?? root.screenWidth
@@ -85,95 +89,139 @@ Rectangle {
     property real blurStrength: Appearance.editorialEverywhere && Appearance.editorial.glassActive
         ? Appearance.editorial.glassBlur : 1
     property real saturationStrength: Appearance.editorialEverywhere && Appearance.editorial.glassActive ? 0.04 : Appearance.aurora.backdropSaturation
-    readonly property bool useWallpaperBackdrop: root.forceBackdrop
+    // The compositor blurs what is behind this plate (its window publishes the plate's region): the plate keeps its
+    // veil and edges, and draws no wallpaper of its own beneath them.
+    property bool compositorBacked: false
+    readonly property bool useWallpaperBackdrop: !root.compositorBacked && (root.forceBackdrop
         ? Appearance.effectsEnabled
         : (Appearance.blurBackendFor("panels", Appearance.blurTopology.unsupported) === "wallpaper"
-            && root.wallpaperBackdropEnabled)
-    readonly property bool backdropReady: !root.useWallpaperBackdrop
+            && root.wallpaperBackdropEnabled))
+    // A lens (LiquidGlass) instead of frost: the Liquid style's every glass surface, or any one by choice.
+    // A scrim over the whole screen is no lens: it says `liquid: false`.
+    property bool liquid: Appearance.liquidEverywhere && !root.forceNeutralMaterial
+    readonly property bool frosted: root.useWallpaperBackdrop && !root.liquid
+    readonly property bool backdropReady: !root.useWallpaperBackdrop || root.liquid
         || blurredWallpaper.status === Image.Ready
     
     // Never expose a raw transparent hole while the wallpaper is loading or
     // unavailable. Consumers can provide a solid style base as fallback; once
     // the backdrop is ready this becomes transparent and the glass stack takes over.
-    color: root.useWallpaperBackdrop && root.backdropReady ? "transparent"
+    readonly property color veilColor: root.compositorBacked && Config.family?.glassOpacity !== undefined
+        && (Appearance.globalStyle === "material" || Appearance.globalStyle === "cards")
+        ? Appearance.glassTint(root.fallbackColor, true)
+        : root.angelEverywhere && !root.forceNeutralMaterial
+        ? ColorUtils.transparentize(Appearance.colors.colLayer0Base, Appearance.angel.overlayOpacity)
+        : ColorUtils.transparentize(root.overlayColor, root.auroraTransparency)
+    color: root.compositorBacked ? (root.liquid ? "transparent" : root.veilColor)
+        : root.useWallpaperBackdrop && root.backdropReady ? "transparent"
         : root.inirEverywhere ? root.inirColor
         : root.fallbackColor
-    
+    antialiasing: true
+
     property bool hovered: false
 
     border.width: 0
     border.color: "transparent"
 
     clip: true
-    
+
+    // Only the backdrop is masked. The content stays out of every layer: a layer draws its subtree into a texture,
+    // and at a fractional size or position that texture is resampled, which blurs each text and icon in it.
     // Hidden persistent surfaces must not retain their mask FBO. The decoded
     // wallpaper stays in Qt's shared image cache, so remapping remains warm.
-    layer.enabled: root.useWallpaperBackdrop && root.visible
-    layer.effect: GE.OpacityMask {
-        maskSource: Rectangle {
-            width: root.width
-            height: root.height
-            radius: root.radius
-        }
-    }
-    
-    // Blurred wallpaper backdrop for aurora/angel styles.
-    // OPTIMIZATION: layer.enabled is only active when the GlassBackground is
-    // actually visible, reducing GPU memory when panels are hidden.
-    Image {
-        id: blurredWallpaper
-        x: -root.screenX
-        y: -root.screenY
-        width: root.screenWidth
-        height: root.screenHeight
-        visible: root.useWallpaperBackdrop && status === Image.Ready
-        source: root.useWallpaperBackdrop ? root.wallpaperUrl : ""
-        fillMode: Image.PreserveAspectCrop
-        // All GlassBackground instances share the same wallpaper URL and sourceSize,
-        // so Qt's QPixmapCache serves a single decoded pixmap to all of them.
-        cache: true
-        asynchronous: true
-        // Blurred anyway: a quarter of the screen looks the same and every instance kept a full layer.
-        readonly property real blur: Appearance.effectsEnabled
-            ? (root.angelEverywhere ? Appearance.angel.blurIntensity : root.blurStrength) : 0
-        readonly property real grain: blur >= 0.3 ? 0.25 : 1
-        sourceSize.width: Math.round(root.screenWidth * grain)
-        sourceSize.height: Math.round(root.screenHeight * grain)
-        layer.textureSize: Qt.size(Math.round(width * grain), Math.round(height * grain))
-
-        // CRITICAL: Only enable blur layer when VISIBLE AND enabled.
-        // This releases the FBO when the panel is hidden, saving ~16 MiB per instance.
-        layer.enabled: Appearance.effectsEnabled && root.useWallpaperBackdrop && root.visible
-        layer.effect: MultiEffect {
-            source: blurredWallpaper
-            anchors.fill: source
-            contrast: Appearance.aurora.backdropContrast
-            brightness: Appearance.aurora.backdropBrightness
-            saturation: root.angelEverywhere && !root.forceNeutralMaterial
-                ? (Appearance.angel.blurSaturation * Appearance.angel.colorStrength)
-                : (Appearance.effectsEnabled ? root.saturationStrength : 0)
-            blurEnabled: Appearance.effectsEnabled
-            blurMax: 64
-            blur: blurredWallpaper.blur
-        }
-    }
-
-    Rectangle {
+    Item {
+        id: backdrop
         anchors.fill: parent
-        visible: root.useWallpaperBackdrop
-        color: root.angelEverywhere && !root.forceNeutralMaterial
-            ? ColorUtils.transparentize(Appearance.colors.colLayer0Base, Appearance.angel.overlayOpacity)
-            : ColorUtils.transparentize(root.overlayColor, root.auroraTransparency)
+        layer.enabled: root.visible && (root.frosted
+            || (root.angelEverywhere && !root.forceNeutralMaterial))
+        layer.effect: GE.OpacityMask {
+            maskSource: Rectangle {
+                width: backdrop.width
+                height: backdrop.height
+                radius: root.radius
+                topLeftRadius: root.topLeftRadius
+                topRightRadius: root.topRightRadius
+                bottomLeftRadius: root.bottomLeftRadius
+                bottomRightRadius: root.bottomRightRadius
+                antialiasing: true
+            }
+        }
+
+        // Blurred wallpaper backdrop for aurora/angel styles.
+        // OPTIMIZATION: layer.enabled is only active when the GlassBackground is
+        // actually visible, reducing GPU memory when panels are hidden.
+        Image {
+            id: blurredWallpaper
+            x: -root.screenX
+            y: -root.screenY
+            width: root.screenWidth
+            height: root.screenHeight
+            visible: root.frosted && status === Image.Ready
+            source: root.frosted ? root.wallpaperUrl : ""
+            fillMode: Image.PreserveAspectCrop
+            // All GlassBackground instances share the same wallpaper URL and sourceSize,
+            // so Qt's QPixmapCache serves a single decoded pixmap to all of them.
+            cache: true
+            asynchronous: true
+            // Blurred anyway: a quarter of the screen looks the same and every instance kept a full layer.
+            readonly property real blur: Appearance.effectsEnabled
+                ? (root.angelEverywhere ? Appearance.angel.blurIntensity : root.blurStrength) : 0
+            readonly property real grain: blur >= 0.3 ? 0.25 : 1
+            sourceSize.width: Math.round(root.screenWidth * grain)
+            sourceSize.height: Math.round(root.screenHeight * grain)
+            layer.textureSize: Qt.size(Math.round(width * grain), Math.round(height * grain))
+
+            // CRITICAL: Only enable blur layer when VISIBLE AND enabled.
+            // This releases the FBO when the panel is hidden, saving ~16 MiB per instance.
+            layer.enabled: Appearance.effectsEnabled && root.frosted && root.visible
+            layer.effect: MultiEffect {
+                source: blurredWallpaper
+                anchors.fill: source
+                contrast: Appearance.aurora.backdropContrast
+                brightness: Appearance.aurora.backdropBrightness
+                saturation: root.angelEverywhere && !root.forceNeutralMaterial
+                    ? (Appearance.angel.blurSaturation * Appearance.angel.colorStrength)
+                    : (Appearance.effectsEnabled ? root.saturationStrength : 0)
+                blurEnabled: Appearance.effectsEnabled
+                blurMax: 64
+                blur: blurredWallpaper.blur
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: root.frosted
+            color: root.veilColor
+        }
+
+        // Inset glow — light-from-above on top edge, angel only
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: Appearance.angel.insetGlowHeight
+            visible: root.angelEverywhere && !root.forceNeutralMaterial
+            color: Appearance.angel.colInsetGlow
+        }
     }
 
-    // Inset glow — light-from-above on top edge, angel only
-    Rectangle {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: Appearance.angel.insetGlowHeight
-        visible: root.angelEverywhere && !root.forceNeutralMaterial
-        color: Appearance.angel.colInsetGlow
+    Loader {
+        anchors.fill: parent
+        active: root.liquid && (root.useWallpaperBackdrop || root.compositorBacked)
+        sourceComponent: LiquidGlass {
+            topLeftRadius: root.topLeftRadius
+            topRightRadius: root.topRightRadius
+            bottomRightRadius: root.bottomRightRadius
+            bottomLeftRadius: root.bottomLeftRadius
+            screenX: root.screenX
+            screenY: root.screenY
+            screenWidth: root.screenWidth
+            screenHeight: root.screenHeight
+            wallpaperUrl: root.wallpaperUrl
+            compositorBacked: root.compositorBacked
+            tint: root.overlayColor
+            tintOpacity: 1 - root.auroraTransparency
+        }
     }
 
     // Partial border — elegant half-borders, angel only

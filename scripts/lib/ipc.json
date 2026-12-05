@@ -176,10 +176,27 @@
      "args": [
       "event"
      ],
-     "description": "Play a shell event sound (e.g. `notification`, `batteryLow`, `timerDone`), honoring the user's per-event override",
+     "description": "Play a shell event sound (e.g. `notification`, `batteryLow`, `boot`, `open`) from the sound pack in use, honoring the user's per-event override and the session and interface switches",
      "values": [
       "batteryLow",
-      "timerDone"
+      "boot",
+      "open"
+     ]
+    },
+    {
+     "name": "previewEvent",
+     "args": [
+      "event",
+      "pack"
+     ],
+     "description": "Hear an event in a sound pack (`aurora`, `tactile`, `lounge`, `orbit`, `crystal`, `arcade` or one of yours), whatever is switched on",
+     "values": [
+      "aurora",
+      "tactile",
+      "lounge",
+      "orbit",
+      "crystal",
+      "arcade"
      ]
     },
     {
@@ -193,14 +210,14 @@
   {
    "name": "autostart",
    "family": "shared",
-   "description": "Niri login autostart manager. Reads and writes the managed section of `~/.config/niri/config.d/50-startup.kdl` (delimited by `// >>> inir-managed-autostart >>>` / `// <<< inir-managed-autostart <<<`). Base iNiR lines and any hand-written `spawn-at-startup` lines outside the markers are preserved verbatim; toggling an entry comments the line out instead of deleting it. Safe no-op on non-Niri compositors (the page shows a guard instead).",
+   "description": "Login autostart manager. On Rin each entry is a desktop file in `~/.config/autostart`; on Umbriel and Hyprland the managed section sits in their `config.d/50-startup` file; on Niri: Reads and writes the managed section of `~/.config/niri/config.d/50-startup.kdl` (delimited by `// >>> inir-managed-autostart >>>` / `// <<< inir-managed-autostart <<<`). Base iNiR lines and any hand-written `spawn-at-startup` lines outside the markers are preserved verbatim; toggling an entry comments the line out instead of deleting it. Safe no-op on non-Niri compositors (the page shows a guard instead).",
    "notes": "The Settings UI (ii: AutostartConfig, waffle: WAutostartPage) is the primary interface; these IPC calls exist\nfor scripts/keybinds. Apps the user already launches via hand-written lines outside the markers are detected\nand shown as \"External\" (read-only) in the list.",
    "example": "",
    "functions": [
     {
      "name": "status",
      "args": [],
-     "description": "Return `<compositor>|<path>|<managedCount>|<externalCount>|<state>` (compositor: niri, umbriel or other)",
+     "description": "Return `<compositor>|<path>|<managedCount>|<externalCount>|<state>` (compositor: niri, umbriel, hyprland, rin or other)",
      "values": []
     },
     {
@@ -1178,7 +1195,7 @@
   {
    "name": "globalStyle",
    "family": "shared",
-   "description": "The Global Style every Material surface and desktop widget follows: material, cards, aurora, inir, angel, regalia, zzz, cookie or editorial.",
+   "description": "The Global Style every Material surface and desktop widget follows: material, cards, aurora, liquid, inir, angel, regalia, zzz, cookie or editorial.",
    "notes": "```kdl\nMod+Alt+S { spawn \"inir\" \"globalStyle\" \"set\" \"aurora\"; }\n```",
    "example": "Mod+Alt+S { spawn \"inir\" \"globalStyle\" \"set\" \"aurora\"; }",
    "functions": [
@@ -1200,6 +1217,21 @@
      "name": "list",
      "args": [],
      "description": "List the styles",
+     "values": []
+    }
+   ]
+  },
+  {
+   "name": "greeting",
+   "family": "shared",
+   "description": "The welcome screen the family shows once at startup. Settings play it with `inir greeting show`.",
+   "notes": "",
+   "example": "",
+   "functions": [
+    {
+     "name": "show",
+     "args": [],
+     "description": "Play the welcome screen now, whatever the startup setting says",
      "values": []
     }
    ]
@@ -2220,7 +2252,7 @@
   {
    "name": "keyboard",
    "family": "shared",
-   "description": "Keyboard layout switching (Niri only). Cycles through configured keyboard layouts and queries layout info.",
+   "description": "Keyboard layout switching under Niri, Hyprland and Rin (Umbriel only steps forward). Cycles through the configured keyboard layouts and queries layout info.",
    "notes": "```kdl\nMod+Alt+K { spawn \"inir\" \"keyboard\" \"switchLayout\"; }\n```",
    "example": "Mod+Alt+K { spawn \"inir\" \"keyboard\" \"switchLayout\"; }",
    "functions": [
@@ -2390,11 +2422,12 @@
      "args": [
       "look"
      ],
-     "description": "`auto` (iRiS while you use iRiS, Classic otherwise), `classic` or `iris`",
+     "description": "`auto` (the look of the family you use), `classic`, or a family's own look (`iris`, `waffle`)",
      "values": [
       "auto",
       "classic",
-      "iris"
+      "iris",
+      "waffle"
      ]
     },
     {
@@ -2402,7 +2435,7 @@
      "args": [
       "name"
      ],
-     "description": "How the iRiS login is composed: `cover` (your picture sharp, the clock in a corner), `frame` (the picture hung in a mat) or `lens` (the time cut out of the picture)",
+     "description": "How a look with layouts is composed; iRiS: `cover` (your picture sharp, the clock in a corner), `frame` (the picture hung in a mat) or `lens` (the time cut out of the picture)",
      "values": [
       "cover",
       "frame",
@@ -2634,7 +2667,7 @@
   {
    "name": "minimize",
    "family": "shared",
-   "description": "Window minimization (Niri workaround - moves windows to hidden workspace).",
+   "description": "Window minimization: native on Rin; on Niri the window moves to a hidden workspace.",
    "notes": "",
    "example": "",
    "functions": [
@@ -2760,6 +2793,60 @@
       "ethernet",
       "none",
       "off"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "nihil",
+   "family": "nihil",
+   "description": "NiHiL's surfaces: `overview`, `search`, the dashboard's pages (`apps`, `control`, `today`, `media`, `focus`, `clipboard`, `wallpapers`), `dashboard` (the last page) and `power`.",
+   "notes": "```kdl\nMod+A { spawn \"inir\" \"nihil\" \"toggle\" \"apps\"; }\n```",
+   "example": "Mod+A { spawn \"inir\" \"nihil\" \"toggle\" \"apps\"; }",
+   "functions": [
+    {
+     "name": "toggle",
+     "args": [
+      "panel"
+     ],
+     "description": "Open or close one of NiHiL's surfaces by name (`overview`, `search`, `apps`, `control`, `today`, `media`, `focus`, `clipboard`, `wallpapers`, `dashboard`, `power`)",
+     "values": [
+      "overview",
+      "search",
+      "apps",
+      "control",
+      "today",
+      "media",
+      "focus",
+      "clipboard",
+      "wallpapers",
+      "dashboard",
+      "power"
+     ]
+    },
+    {
+     "name": "close",
+     "args": [],
+     "description": "Close every NiHiL surface",
+     "values": []
+    },
+    {
+     "name": "superKey",
+     "args": [],
+     "description": "The overview key: one press and two quick presses do what Settings says",
+     "values": []
+    },
+    {
+     "name": "profile",
+     "args": [
+      "id"
+     ],
+     "description": "Apply a desktop profile (`vertical`, `horizontal`, `corner`, `dock`)",
+     "values": [
+      "vertical",
+      "horizontal",
+      "corner",
+      "dock"
      ]
     }
    ]
@@ -3144,7 +3231,7 @@
   {
    "name": "packageSearch",
    "family": "shared",
-   "description": "Package search service. Searches pacman/AUR or XBPS repositories and installed packages.",
+   "description": "Package search service. Searches pacman/AUR, XBPS or moss repositories and installed packages.",
    "notes": "",
    "example": "",
    "functions": [
@@ -3290,6 +3377,18 @@
      "values": []
     },
     {
+     "name": "screen",
+     "args": [],
+     "description": "Screenshot the focused screen whole: saved and copied, nothing to draw",
+     "values": []
+    },
+    {
+     "name": "window",
+     "args": [],
+     "description": "Screenshot the focused window: its own pixels, saved and copied",
+     "values": []
+    },
+    {
      "name": "search",
      "args": [],
      "description": "Image search (Google Lens)",
@@ -3346,10 +3445,43 @@
    ]
   },
   {
+   "name": "rest",
+   "family": "shared",
+   "description": "The rest screen: the active family's calm clock over every screen, sent away by a key, a click or a moved pointer. `idle.restTimeout` shows it after that many idle seconds (0 = never); it never shows over the lock.",
+   "notes": "",
+   "example": "",
+   "functions": [
+    {
+     "name": "show",
+     "args": [],
+     "description": "Show the rest screen",
+     "values": []
+    },
+    {
+     "name": "hide",
+     "args": [],
+     "description": "Send the rest screen away",
+     "values": []
+    },
+    {
+     "name": "toggle",
+     "args": [],
+     "description": "Show or hide the rest screen",
+     "values": []
+    },
+    {
+     "name": "status",
+     "args": [],
+     "description": "\"shown\" or \"hidden\"",
+     "values": []
+    }
+   ]
+  },
+  {
    "name": "scratchpad",
    "family": "shared",
-   "description": "Umbriel's scratchpad: windows set aside, hidden until shown over whatever workspace is in front.",
-   "notes": "Umbriel only; on Niri every verb does nothing. Without named `[[scratchpad]]` entries Umbriel keeps one\nimplicit pad; with them, these act on the pad the window is in or the one already holding windows.\n\n```kdl\nMod+Grave { spawn \"inir\" \"scratchpad\" \"toggle\"; }\n```",
+   "description": "The scratchpad of Umbriel and Hyprland: windows set aside, hidden until shown over whatever workspace is in front.",
+   "notes": "On Niri every verb does nothing. Without named `[[scratchpad]]` entries Umbriel keeps one implicit pad; with\nthem, these act on the pad the window is in or the one already holding windows. On Hyprland the pad is the\nspecial workspace the window is in, else `special:scratchpad`.\n\n```kdl\nMod+Grave { spawn \"inir\" \"scratchpad\" \"toggle\"; }\n```",
    "example": "Mod+Grave { spawn \"inir\" \"scratchpad\" \"toggle\"; }",
    "functions": [
     {
@@ -3653,9 +3785,36 @@
      ]
     },
     {
+     "name": "undo",
+     "args": [],
+     "description": "Take back the last settled change to the bar, dock or sidebars made in this edit mode",
+     "values": []
+    },
+    {
+     "name": "revert",
+     "args": [],
+     "description": "Put everything this edit mode can move back to how it was when the mode was entered",
+     "values": []
+    },
+    {
+     "name": "sheet",
+     "args": [
+      "kind",
+      "id"
+     ],
+     "description": "Open the sheet of a bar, a module (id) or the dock on the target output; kind is bar, module or dock",
+     "values": []
+    },
+    {
+     "name": "closeSheet",
+     "args": [],
+     "description": "Close the open sheet",
+     "values": []
+    },
+    {
      "name": "handleEscape",
      "args": [],
-     "description": "Apply editor Escape priority: cancel pending work, then leave edit mode",
+     "description": "Apply editor Escape priority: close the open sheet, then cancel pending work, then leave edit mode",
      "values": []
     },
     {
@@ -4121,6 +4280,27 @@
      "name": "previous",
      "args": [],
      "description": "Focus previous window",
+     "values": []
+    }
+   ]
+  },
+  {
+   "name": "waffleDesktop",
+   "family": "waffle",
+   "description": "Waffle's desktop while Waffle is worn.",
+   "notes": "",
+   "example": "",
+   "functions": [
+    {
+     "name": "arrange",
+     "args": [],
+     "description": "Start arranging the desktop's widgets (Edit Mode).",
+     "values": []
+    },
+    {
+     "name": "board",
+     "args": [],
+     "description": "Open or close the Widgets board.",
      "values": []
     }
    ]
@@ -4617,6 +4797,7 @@
   "voice-search": "voiceSearch",
   "waction-center": "wactionCenter",
   "waffle-alt-switcher": "waffleAltSwitcher",
+  "waffle-desktop": "waffleDesktop",
   "wallpaper-launcher": "wallpaperLauncher",
   "wallpaper-selector": "wallpaperSelector",
   "widget-stacks": "widgetStacks",

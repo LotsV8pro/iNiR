@@ -184,6 +184,7 @@ kde_platform_theme_present() {
     || pacman -Q plasma-integration >/dev/null 2>&1 \
     || dpkg -l plasma-integration 2>/dev/null | grep -q '^ii' \
     || rpm -q plasma-integration >/dev/null 2>&1 \
+    || [[ -f /usr/lib/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme6.so ]] \
     || qt_plugin_on_path platformthemes/KDEPlasmaPlatformTheme6.so
 }
 
@@ -198,6 +199,56 @@ repair_qt_platform_theme() {
     sed -i 's/QT_QPA_PLATFORMTHEME "qt6ct"/QT_QPA_PLATFORMTHEME "kde"/' "$f" || return 1
     INIR_QT_THEME_REPAIRED=1
   done
+}
+
+# awk_in_place FILE AWK_ARGS...: FILE takes awk's output when awk exits 0, written through a link with its mode kept;
+# rc 1 when awk declined, 2 when the write failed
+awk_in_place() {
+  local file="$1" tmp rc=0
+  shift
+  tmp="$(mktemp "${TMPDIR:-/tmp}/inir-awk.XXXXXX")" || return 2
+  if awk "$@" "$file" > "$tmp"; then cat "$tmp" > "$file" || rc=2; else rc=1; fi
+  rm -f "$tmp"
+  return "$rc"
+}
+
+# repair_java_awt_environment: the Niri and Umbriel environment setup wrote gets _JAVA_AWT_WM_NONREPARENTING, as a
+# fresh install has it (Java AWT apps on xwayland-satellite draw blank windows without it): first in the block, so no
+# brace or table end has to be found. Never twice, never where the person's config names it already. Sets
+# INIR_JAVA_ENV_REPAIRED.
+repair_java_awt_environment() {
+  local cfg="${XDG_CONFIG_HOME:-$HOME/.config}" name=_JAVA_AWT_WM_NONREPARENTING f rc
+  local why="Java (AWT/Swing) apps on xwayland-satellite draw blank windows without it."
+  INIR_JAVA_ENV_REPAIRED=0
+
+  # Niri: the file the launcher reads the environment from (_niri_app_environment_file, scripts/inir)
+  f="$cfg/niri/config.d/40-environment.kdl"
+  if [[ ! -f "$f" ]] || { [[ -f "$cfg/niri/config.kdl" ]] \
+      && ! grep -Eq '^[[:space:]]*include[[:space:]]+"config\.d/40-environment\.kdl"[[:space:]]*(//.*)?$' "$cfg/niri/config.kdl"; }; then
+    f="$cfg/niri/config.kdl"
+  fi
+  if [[ -f "$f" ]] && ! nix_managed "$f" && ! grep -qs "$name" "$cfg/niri/config.kdl" "$cfg/niri"/config.d/*.kdl; then
+    rc=0
+    awk_in_place "$f" -v c="    // $why" -v v="    $name \"1\"" '
+      { print }
+      !done && /^[[:space:]]*environment[[:space:]]*[{][[:space:]]*(\/\/.*)?$/ { print c; print v; print ""; done = 1 }
+      END { exit !done }' || rc=$?
+    [[ "$rc" -eq 2 ]] && return 1
+    [[ "$rc" -eq 0 ]] && INIR_JAVA_ENV_REPAIRED=$((INIR_JAVA_ENV_REPAIRED + 1))
+  fi
+
+  # Umbriel: its 40-environment.toml, under the [environment] header
+  f="$cfg/umbriel/config.d/40-environment.toml"
+  if [[ -f "$f" ]] && ! nix_managed "$f" && ! grep -qs "$name" "$cfg/umbriel/config.toml" "$cfg/umbriel"/config.d/*.toml; then
+    rc=0
+    awk_in_place "$f" -v c="# $why" -v v="$name = \"1\"" '
+      { print }
+      !done && /^[[:space:]]*\[[[:space:]]*environment[[:space:]]*\][[:space:]]*(#.*)?$/ { print c; print v; done = 1 }
+      END { exit !done }' || rc=$?
+    [[ "$rc" -eq 2 ]] && return 1
+    [[ "$rc" -eq 0 ]] && INIR_JAVA_ENV_REPAIRED=$((INIR_JAVA_ENV_REPAIRED + 1))
+  fi
+  return 0
 }
 
 # File operations for 3.files.sh
@@ -1486,16 +1537,15 @@ spawn-at-startup "bash" "-c" "systemctl --user import-environment XDG_MENU_PREFI
         block="// BEGIN inir-runsvdir-fallback
 // iNiR shell supervisor (runsvdir fallback for non-systemd).
 // Do not add a compositor startup entry here or you'll get two shells.
-spawn-sh-at-startup \"exec runsvdir ~/.config/service\"
+spawn-sh-at-startup \"exec sh ~/.config/quickshell/inir/scripts/lib/runit-session.sh runsvdir\"
 // END inir-runsvdir-fallback" ;;
       *)
         comment="// iNiR is managed by the turnstile user service (service/inir)."
         block=$(cat <<'KDL'
 // BEGIN inir-turnstile-environment
-// Publish Niri's session environment to Turnstile-managed user services.
-spawn-sh-at-startup "export PATH=\"$HOME/.local/bin:$PATH\"; if command -v turnstile-update-runit-env >/dev/null 2>&1 && [ -n \"${WAYLAND_DISPLAY:-}\" ] && [ -n \"${XDG_RUNTIME_DIR:-}\" ] && [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ]; then turnstile-update-runit-env PATH WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS NIRI_SOCKET; if command -v sv >/dev/null 2>&1 && [ -d \"$HOME/.config/service/inir\" ]; then sv restart \"$HOME/.config/service/inir\" >/dev/null 2>&1 || true; fi; fi"
-// The shell runs outside this session on Turnstile (QS_DISABLE_POLKIT=1), so Niri starts the agent that answers password prompts.
-spawn-sh-at-startup "for agent in /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1; do if [ -x \"$agent\" ]; then exec \"$agent\"; fi; done"
+// Publish Niri's session environment to Turnstile-managed user services. The shell runs outside this session on
+// Turnstile (QS_DISABLE_POLKIT=1), so the agent that answers password prompts starts here too.
+spawn-sh-at-startup "exec sh ~/.config/quickshell/inir/scripts/lib/runit-session.sh turnstile"
 // END inir-turnstile-environment
 KDL
 ) ;;

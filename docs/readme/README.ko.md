@@ -1,25 +1,9 @@
 <p align="center">
-  <img src="../shots/readme-hero.webp" alt="사용 중인 iRiS 데스크톱: 대시보드 위젯 위에서 Island가 음악을 재생" width="100%">
+  <img src="../images/readme/header.webp" alt="iNiR: 사용 중인 iRiS 데스크톱: 대시보드 위젯 위에서 Island가 음악을 재생" width="100%">
 </p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="../images/readme/mark-light.svg">
-    <img src="../images/readme/mark-dark.svg" alt="" width="56">
-  </picture>
-</p>
-
-<h1 align="center">iNiR</h1>
 
 <p align="center">
   <a href="https://github.com/YaLTeR/niri">Niri</a>와 <a href="https://github.com/noctalia-dev/umbriel">Umbriel</a>용 완전한 데스크톱 셸입니다. 패밀리를 고르고, 취향대로 꾸미고, 명령어 하나로 최신 상태를 유지하세요.
-</p>
-
-<p align="center">
-  <a href="https://github.com/snowarch/iNiR/releases/latest"><img src="https://img.shields.io/github/v/release/snowarch/iNiR?style=flat-square&label=release&color=111111" alt="Latest release"></a>
-  <a href="https://github.com/snowarch/iNiR/stargazers"><img src="https://img.shields.io/github/stars/snowarch/iNiR?style=flat-square&color=111111" alt="Stars"></a>
-  <a href="https://discord.gg/pAPTfAhZUJ"><img src="https://img.shields.io/badge/discord-join-111111?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
-  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-111111?style=flat-square" alt="GPL-3.0"></a>
 </p>
 
 <p align="center">
@@ -43,8 +27,9 @@
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="../shots/readme-material.webp" alt="Material" width="100%"><br><sub><b>Material</b> · 어느 가장자리에나 둘 수 있는 바, 사이드바, 오버뷰, 전역 스타일</sub></td>
-<td width="50%" valign="top"><img src="../shots/readme-waffle.webp" alt="Waffle" width="100%"><br><sub><b>Waffle</b> · Windows 11 작업 표시줄과 작업 센터</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-material.webp" alt="Material" width="100%"><br><sub><b>Material</b> · 어느 가장자리에나 둘 수 있는 바, 사이드바, 오버뷰, 전역 스타일</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-waffle.webp" alt="Waffle" width="100%"><br><sub><b>Waffle</b> · Windows 11 작업 표시줄, 시작 메뉴와 패널, Fluent 또는 Liquid 유리 스타일</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-nihil.webp" alt="NiHiL" width="100%"><br><sub><b>NiHiL</b> · 어느 가장자리에나 둘 수 있는 떠 있는 유리 바와 모든 페이지를 담은 대시보드 하나</sub></td>
 </tr>
 </table>
 
@@ -66,7 +51,7 @@ cd inir
 ./setup install
 ```
 
-Arch, Fedora, Debian, Ubuntu, Void, NixOS를 지원합니다. 각 환경에 필요한 것은 [설치 가이드](https://inir.space/docs/install/)에 나와 있습니다. Niri와 Umbriel 모두에서 동작하며, Umbriel을 추가하는 방법은 [컴포지터](https://inir.space/docs/compositors/)에 있습니다.
+Arch, Fedora, Debian, Ubuntu, Void, AerynOS, NixOS를 지원합니다. 각 환경에 필요한 것은 [설치 가이드](https://inir.space/docs/install/)에 나와 있습니다. Niri와 Umbriel 모두에서 동작하며, Umbriel을 추가하는 방법은 [컴포지터](https://inir.space/docs/compositors/)에 있습니다.
 
 ## 업데이트
 
@@ -84,7 +69,7 @@ iNiR은 기반과 그 주변 부품들로 이루어져 있으며, 각 부품은 
 | 저장소 | 내용 | 최신 버전 |
 |---|---|---|
 | **iNiR** (이 저장소) | 기반: 서비스, 설정, Settings, 환영 마법사, setup과 업데이트, 플러그인 호스트 | ![](https://img.shields.io/github/v/release/snowarch/iNiR?label=&style=flat-square&color=111111) |
-| [inir-hub](https://github.com/snowarch/inir-hub) | 모든 플러그인: 세 가지 패밀리, 컴포넌트, 테마, 위젯, 웹 앱 | [inir.space/hub](https://inir.space/hub) |
+| [inir-hub](https://github.com/snowarch/inir-hub) | 모든 플러그인: 네 가지 패밀리, 컴포넌트, 테마, 위젯, 웹 앱 | [inir.space/hub](https://inir.space/hub) |
 | [qs-rs](https://github.com/snowarch/qs-rs) | 런타임: Rust로 다시 쓴 Quickshell, 자체 Qt 포함 | ![](https://img.shields.io/github/v/release/snowarch/qs-rs?label=&style=flat-square&color=111111) |
 | [inir-accel](https://github.com/snowarch/inir-accel) | 셸이 백그라운드에서 실행하는 작업을 Rust로 구현: 색, 썸네일, 센서, 검색 | ![](https://img.shields.io/github/v/release/snowarch/inir-accel?label=&style=flat-square&color=111111) |
 | [inir-cli](https://github.com/snowarch/inir-cli) | `inir` 명령: IPC, 진단, 업데이트, `inir hub` | ![](https://img.shields.io/github/v/release/snowarch/inir-cli?label=&style=flat-square&color=111111) |

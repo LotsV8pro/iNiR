@@ -189,7 +189,7 @@ Scope {
 
     function stylePresetMatches(id: string): bool {
         const preset = root.stylePresets.find(entry => entry.id === id)
-        return !!preset && Appearance.globalStyle === (preset.globalStyle ?? Appearance.globalStyle)
+        return !!preset && Appearance.styleId === (preset.globalStyle ?? Appearance.styleId)
             && root.valuesMatch(root.familyWelcome.styleValues(id, root.selectedProfile))
     }
 
@@ -201,7 +201,8 @@ Scope {
         ? root.selectedStylePreset : "custom"
     readonly property string effectivePerformancePreset: root.performancePresetMatches(root.selectedPerformancePreset)
         ? root.selectedPerformancePreset : "custom"
-    readonly property var currentStylePreset: root.presetById(root.stylePresets, root.selectedStylePreset) ?? ({})
+    readonly property var currentStylePreset: root.presetById(root.stylePresets, root.selectedStylePreset)
+        ?? ({ name: "", icon: "auto_awesome" })
     readonly property var currentPerformancePreset: root.presetById(root.performancePresets, root.selectedPerformancePreset)
     readonly property string currentStylePresetDescription: root.effectiveStylePreset === "custom"
         ? Translation.tr("Your current settings mix styles. Pick a preset to bring the shell back into sync.")
@@ -213,7 +214,7 @@ Scope {
     function applyProfile(profile: string): void {
         if (root.profileChoices.length === 0)
             return
-        Config.setNestedValues(Object.assign({}, root.familyWelcome.profileValues(profile), {
+        DesktopWidgetLayout.restoreSnapshot(Object.assign({}, root.familyWelcome.profileValues(profile), {
             "welcomeWizard.profile": profile
         }))
         root.profileCustomized = false
@@ -244,7 +245,7 @@ Scope {
 
     function chooseFamily(id: string): void {
         root.requestedFamily = id
-        Quickshell.execDetached([Quickshell.shellPath("scripts/inir"), "panelFamily", "set", id])
+        ShellExec.ipc("panelFamily", "set", [id])
     }
 
     onCurrentStepChanged: if (root.firstRunSetup) root._enterStep(root.currentStep)

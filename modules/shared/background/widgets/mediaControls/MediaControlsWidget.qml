@@ -21,62 +21,29 @@ AbstractBackgroundWidget {
     configEntryName: "mediaControls"
     designFaceKey: "widgetNowPlaying"
 
-    readonly property var presetGeometry: ({
-        "full": { w: 380, h: 150 },
-        "compact": { w: 380, h: 122 },
-        "minimal": { w: 340, h: 110 },
-        "classic": { w: 380, h: 150 },
-        "visualizer": { w: 380, h: 164 },
-        "albumart": { w: 300, h: 330 },
-        "lyrics": { w: 340, h: 400, hBare: 190 },
-        "lyricsSplit": { w: 470, h: 268, hBare: 156 },
-        "expandingLyrics": { w: 400, h: 128 },
-        "instrument": { w: 380, h: 116 }
-    })
     readonly property bool instrument: !root.familyFaced && root._readConfigKey("style") === "instrument"
-    readonly property var sizedGeometry: root.instrument ? root.presetGeometry["instrument"]
-        : root.presetGeometry[root.effectiveSizedPreset] ?? root.presetGeometry["full"]
-
     readonly property real widgetWidth: root.footprintWidth
 
-    readonly property bool lyricsAvailable: LyricsService.status === "ok"
-        && LyricsService.lyricsLines.length > 0
-    readonly property bool _shrinksWithoutLyrics: root.placementStrategy === "free"
-    property real lyricsSheetHeight: (root.sizedGeometry.hBare !== undefined
-            && (root.lyricsAvailable || !root._shrinksWithoutLyrics))
-        ? Math.round((root.sizedGeometry.h - root.sizedGeometry.hBare)
-            * Appearance.fontSizeScale * scaleFactor)
-        : 0
-    Behavior on lyricsSheetHeight {
-        enabled: Appearance.animationsEnabled
-        NumberAnimation {
-            duration: Appearance.animation.elementResize.duration
-            easing.type: Appearance.animation.elementResize.type
-            easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
-        }
-    }
-
     readonly property string chosenPreset: Config.getNestedValue("background.widgets.mediaControls.playerPreset", "full")
-    // A size class picks the player that fits it: Small the cover tile, Medium the chosen wide player, Large the
-    // cover or the lyrics sheet.
     readonly property string selectedPreset: {
-        const tall = ["albumart", "lyrics", "lyricsSplit"].includes(root.chosenPreset)
+        const chosen = root.chosenPreset
+        if (chosen === "disc")
+            return "disc"
+        const lyric = ["lyrics", "lyricsSplit", "expandingLyrics"].includes(chosen)
         if (root.sizeClass === "small")
-            return "albumart"
+            return lyric ? "lyrics" : chosen === "shape" ? "shape" : "albumart"
         if (root.sizeClass === "large")
-            return tall ? root.chosenPreset : "albumart"
-        return tall || root.chosenPreset === "expandingLyrics" ? "full" : root.chosenPreset
+            return chosen === "expandingLyrics" ? "lyricsSplit"
+                : lyric || chosen === "albumart" || chosen === "shape" ? chosen : "albumart"
+        return chosen === "albumart" ? "full" : chosen
     }
     property string renderedPreset: ""
-    property string sizedPreset: ""
     property bool presetLoaderActive: true
     property bool _presetLifecycleReady: false
     readonly property string effectiveRenderedPreset: root.renderedPreset !== "" ? root.renderedPreset : root.selectedPreset
-    readonly property string effectiveSizedPreset: root.sizedPreset !== "" ? root.sizedPreset : root.effectiveRenderedPreset
 
     Component.onCompleted: {
         root.renderedPreset = root.selectedPreset;
-        root.sizedPreset = root.selectedPreset;
         root._presetLifecycleReady = true;
     }
 
@@ -102,19 +69,6 @@ AbstractBackgroundWidget {
         onTriggered: {
             root.renderedPreset = root.selectedPreset;
             root.presetLoaderActive = true;
-        }
-    }
-
-    readonly property bool lyricsPanelOpen: root.effectiveSizedPreset === "expandingLyrics"
-        && Config.getNestedValue("background.widgets.mediaControls.lyricsExpanded", false)
-    property real lyricsPanelHeight: root.lyricsPanelOpen
-        ? Math.round(250 * Appearance.fontSizeScale * scaleFactor) : 0
-    Behavior on lyricsPanelHeight {
-        enabled: Appearance.animationsEnabled
-        NumberAnimation {
-            duration: Appearance.animation.elementResize.duration
-            easing.type: Appearance.animation.elementResize.type
-            easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
         }
     }
 
@@ -148,8 +102,6 @@ AbstractBackgroundWidget {
     resizeMinHeight: 80
     needsColText: true
 
-    readonly property color accentPrimary: root.widgetAccent
-
     readonly property string vizType: Config.getNestedValue("background.widgets.mediaControls.visualizerType", "wave")
     readonly property string vizPosition: Config.getNestedValue("background.widgets.mediaControls.visualizerPosition", "bottom")
 
@@ -179,12 +131,12 @@ AbstractBackgroundWidget {
         return [primary, secondary, tertiary]
     }
 
-    // What plays is kept so the widget at rest shows the song that played last (the iRiS face keeps it itself).
+    // What plays is kept so the widget at rest shows the song that played last, in every face of it.
     PlayerBase {
         id: rememberBase
-        player: root.familyFaced ? null : root.meaningfulPlayer
+        player: root.meaningfulPlayer
         positionUpdatesActive: false
-        readonly property string key: root.familyFaced || !rememberBase.effectiveIsPlaying ? ""
+        readonly property string key: !rememberBase.effectiveIsPlaying ? ""
             : [rememberBase.effectiveTitle, rememberBase.effectiveArtist, rememberBase.displayedArtFilePath].join("\u0001")
         onKeyChanged: {
             if (rememberBase.key.length === 0 || rememberBase.effectiveTitle.length === 0) return
@@ -197,7 +149,7 @@ AbstractBackgroundWidget {
             last.entry = String(root.meaningfulPlayer?.desktopEntry ?? "")
             last.at = Date.now()
         }
-        onEffectiveIsPlayingChanged: if (!root.familyFaced && !rememberBase.effectiveIsPlaying
+        onEffectiveIsPlayingChanged: if (!rememberBase.effectiveIsPlaying
                 && Persistent.states.lastPlayed.title === rememberBase.effectiveTitle) Persistent.states.lastPlayed.at = Date.now()
     }
     readonly property MprisPlayer meaningfulPlayer: MprisController.activePlayer
@@ -224,7 +176,33 @@ AbstractBackgroundWidget {
     property list<real> visualizerPoints: cavaProcess.points
 
     readonly property point widgetScreenPos: root.mapToItem(null, 0, 0)
-    
+
+    property real _playerWheel: 0
+    Timer { id: playerWheelHold; interval: 360 }
+    Timer { id: playerWheelReset; interval: 260; onTriggered: root._playerWheel = 0 }
+    WheelHandler {
+        enabled: !GlobalStates.widgetEditMode && MprisController.selectablePlayers.length > 1
+        orientation: Qt.Horizontal
+        blocking: false
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: event => {
+            if (Math.abs(event.angleDelta.x) <= Math.abs(event.angleDelta.y))
+                return
+            if (playerWheelHold.running) {
+                playerWheelHold.restart()
+                return
+            }
+            root._playerWheel += event.angleDelta.x
+            playerWheelReset.restart()
+            if (Math.abs(root._playerWheel) < 120)
+                return
+            const forward = root._playerWheel < 0
+            root._playerWheel = 0
+            playerWheelHold.restart()
+            MprisController.stepPlayer(forward ? 1 : -1)
+        }
+    }
+
     readonly property Component presetComponent: {
         switch (root.effectiveRenderedPreset) {
             case "compact": return compactPlayerComponent
@@ -232,6 +210,8 @@ AbstractBackgroundWidget {
             case "albumart": return albumArtPlayerComponent
             case "visualizer": return visualizerPlayerComponent
             case "classic": return classicPlayerComponent
+            case "disc": return discPlayerComponent
+            case "shape": return shapePlayerComponent
             case "lyrics": return lyricsPlayerComponent
             case "lyricsSplit": return lyricsSplitPlayerComponent
             case "expandingLyrics": return expandingLyricsPlayerComponent
@@ -300,6 +280,16 @@ AbstractBackgroundWidget {
         ExpandingLyricsPlayer {}
     }
 
+    Component {
+        id: discPlayerComponent
+        DiscPlayer { sizeClass: root.sizeClass }
+    }
+
+    Component {
+        id: shapePlayerComponent
+        ShapePlayer { sizeClass: root.sizeClass }
+    }
+
     Loader {
         anchors.fill: parent
         active: !root.familyFaced
@@ -320,62 +310,79 @@ AbstractBackgroundWidget {
                         Layout.preferredWidth: root.widgetWidth
                         Layout.preferredHeight: root.widgetHeight
 
-                        MediaOrganicEdgeAura {
-                            anchors.fill: parent
-                            // Organic lives outside the card as a sibling field. The
-                            // player occludes its interior while the field remains visible
-                            // beyond the rounded perimeter.
-                            z: -1
-                            visible: !root.instrument && root.vizType === "organic" && root.vizPosition !== "none"
-                            visualizerPoints: root.visualizerPoints
-                            audioActive: root.visualizerActive
-                            // Organic has its own idle motion. Keep the edge field alive
-                            // whenever a player exists; audio activity modulates it through
-                            // visualizerPoints instead of deciding whether it exists at all.
-                            active: root.hasPlayer && root.visible && root.powerActive
-                            animate: root.motionActive
-                            playerColor: root.widgetAccentVisible
-                            albumPalette: root.organicArtworkPalette
-                            accentPalette: [root.widgetAccentVisible,
-                                root.widgetAccent2Visible, root.widgetAccent3Visible]
-                            cardRadius: root.popupRounding
-                        }
+                        // The pointer brings the player home: its hover and press feedback draw where the input lands.
+                        HoverHandler { id: playerHover }
 
                         StyledRectangularShadow {
                             z: -2
-                            target: playerLoader
+                            target: playerLive
                             radius: root.popupRounding
                             visible: !root.familyDesign && !root.instrument && (root.vizType !== "organic" || root.vizPosition === "none")
                         }
 
-                        Loader {
-                            id: playerLoader
-                            z: 0
+                        // A playing preset moves every frame (the wave, the bars, the disc, the organic edge): once the
+                        // desktop is still around it, it draws in a surface of its own (LiveLayer), so the frames
+                        // damage its box and not the whole output. The copy that is not drawing holds still.
+                        LiveLayer {
+                            id: playerLive
                             anchors.fill: parent
-                            active: root.presetLoaderActive
-                            sourceComponent: root.instrument ? instrumentPlayerComponent
-                                : root.nativeIrisPlayer ? familyPlayerComponent : root.presetComponent
+                            live: !root.instrument && !root.nativeIrisPlayer && root.presetLoaderActive
+                                && root.motionActive && MprisController.isPlaying
+                            stay: playerHover.hovered
+                            pad: Math.ceil(playerLive.homeItem?.overflow ?? 0)
+                            content: Component {
+                                Item {
+                                    id: drawn
+                                    property bool drawing: false
+                                    // What the player draws past its box: the organic edge, or the cards' shadow.
+                                    readonly property real overflow: aura.visible ? aura.renderMargin : Appearance.sizes.elevationMargin
 
-                            onLoaded: {
-                                item.player = delegateRoot.modelData
-                                if (root.instrument)
-                                    return
-                                if (!root.nativeIrisPlayer) {
-                                    item.blendedColors = root._desktopInkOverride
-                                    item.themeSourceColor = Qt.binding(() => root.widgetAccentVisible)
-                                    item.visualizerPoints = Qt.binding(() => root.visualizerPoints)
-                                    item.radius = root.popupRounding
-                                    item.screenX = Qt.binding(() => root.widgetScreenPos.x)
-                                    item.screenY = Qt.binding(() => root.widgetScreenPos.y)
-                                    item.motion = Qt.binding(() => root.motionActive)
+                                    MediaOrganicEdgeAura {
+                                        id: aura
+                                        anchors.fill: parent
+                                        // Organic lives outside the card as a sibling field. The
+                                        // player occludes its interior while the field remains visible
+                                        // beyond the rounded perimeter.
+                                        z: -1
+                                        visible: !root.instrument && root.vizType === "organic" && root.vizPosition !== "none"
+                                        visualizerPoints: drawn.drawing ? root.visualizerPoints : []
+                                        audioActive: root.visualizerActive
+                                        // Organic has its own idle motion. Keep the edge field alive
+                                        // whenever a player exists; audio activity modulates it through
+                                        // visualizerPoints instead of deciding whether it exists at all.
+                                        active: root.hasPlayer && root.visible && root.powerActive
+                                        animate: root.motionActive && drawn.drawing
+                                        playerColor: root.widgetAccentVisible
+                                        albumPalette: root.organicArtworkPalette
+                                        accentPalette: [root.widgetAccentVisible,
+                                            root.widgetAccent2Visible, root.widgetAccent3Visible]
+                                        cardRadius: root.popupRounding
+                                    }
+
+                                    Loader {
+                                        id: playerLoader
+                                        z: 0
+                                        anchors.fill: parent
+                                        active: root.presetLoaderActive
+                                        sourceComponent: root.instrument ? instrumentPlayerComponent
+                                            : root.nativeIrisPlayer ? familyPlayerComponent : root.presetComponent
+
+                                        onLoaded: {
+                                            item.player = delegateRoot.modelData
+                                            if (root.instrument)
+                                                return
+                                            if (!root.nativeIrisPlayer) {
+                                                item.blendedColors = root._desktopInkOverride
+                                                item.themeSourceColor = Qt.binding(() => root.widgetAccentVisible)
+                                                item.visualizerPoints = Qt.binding(() => drawn.drawing ? root.visualizerPoints : [])
+                                                item.radius = root.popupRounding
+                                                item.screenX = Qt.binding(() => root.widgetScreenPos.x)
+                                                item.screenY = Qt.binding(() => root.widgetScreenPos.y)
+                                                item.motion = Qt.binding(() => root.motionActive && drawn.drawing)
+                                            }
+                                        }
+                                    }
                                 }
-                                const loadedPreset = root.effectiveRenderedPreset;
-                                Qt.callLater(() => {
-                                    if (root.presetLoaderActive
-                                            && root.effectiveRenderedPreset === loadedPreset
-                                            && root.selectedPreset === loadedPreset)
-                                        root.sizedPreset = loadedPreset;
-                                });
                             }
                         }
                     }

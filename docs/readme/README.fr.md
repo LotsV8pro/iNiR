@@ -1,25 +1,9 @@
 <p align="center">
-  <img src="../shots/readme-hero.webp" alt="Le bureau iRiS au travail : l'Island joue de la musique au-dessus des widgets" width="100%">
+  <img src="../images/readme/header.webp" alt="iNiR: Le bureau iRiS au travail : l'Island joue de la musique au-dessus des widgets" width="100%">
 </p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="../images/readme/mark-light.svg">
-    <img src="../images/readme/mark-dark.svg" alt="" width="56">
-  </picture>
-</p>
-
-<h1 align="center">iNiR</h1>
 
 <p align="center">
   Un shell de bureau complet pour <a href="https://github.com/YaLTeR/niri">Niri</a> et <a href="https://github.com/noctalia-dev/umbriel">Umbriel</a>. Choisissez une famille, personnalisez-la et gardez-la à jour avec une seule commande.
-</p>
-
-<p align="center">
-  <a href="https://github.com/snowarch/iNiR/releases/latest"><img src="https://img.shields.io/github/v/release/snowarch/iNiR?style=flat-square&label=release&color=111111" alt="Latest release"></a>
-  <a href="https://github.com/snowarch/iNiR/stargazers"><img src="https://img.shields.io/github/stars/snowarch/iNiR?style=flat-square&color=111111" alt="Stars"></a>
-  <a href="https://discord.gg/pAPTfAhZUJ"><img src="https://img.shields.io/badge/discord-join-111111?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
-  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-111111?style=flat-square" alt="GPL-3.0"></a>
 </p>
 
 <p align="center">
@@ -43,8 +27,9 @@
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="../shots/readme-material.webp" alt="Material" width="100%"><br><sub><b>Material</b> · Une barre sur n'importe quel bord, des panneaux latéraux, l'aperçu, des styles globaux</sub></td>
-<td width="50%" valign="top"><img src="../shots/readme-waffle.webp" alt="Waffle" width="100%"><br><sub><b>Waffle</b> · Une barre des tâches Windows 11 et un centre d'action</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-material.webp" alt="Material" width="100%"><br><sub><b>Material</b> · Une barre sur n'importe quel bord, des panneaux latéraux, l'aperçu, des styles globaux</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-waffle.webp" alt="Waffle" width="100%"><br><sub><b>Waffle</b> · Une barre des tâches Windows 11, Démarrer et panneaux, en verre Fluent ou Liquid</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-nihil.webp" alt="NiHiL" width="100%"><br><sub><b>NiHiL</b> · Une barre de verre flottante sur n'importe quel bord et un tableau de bord pour chaque page</sub></td>
 </tr>
 </table>
 
@@ -66,7 +51,7 @@ cd inir
 ./setup install
 ```
 
-Arch, Fedora, Debian, Ubuntu, Void et NixOS. Le [guide d'installation](https://inir.space/docs/install/) indique ce dont chacun a besoin. Il fonctionne sous Niri et sous Umbriel : [Compositeurs](https://inir.space/docs/compositors/) explique comment ajouter Umbriel.
+Arch, Fedora, Debian, Ubuntu, Void, AerynOS et NixOS. Le [guide d'installation](https://inir.space/docs/install/) indique ce dont chacun a besoin. Il fonctionne sous Niri et sous Umbriel : [Compositeurs](https://inir.space/docs/compositors/) explique comment ajouter Umbriel.
 
 ## Mise à jour
 
@@ -84,7 +69,7 @@ iNiR est une base et les composants qui l'entourent, chacun dans son propre dép
 | Dépôt | Rôle | Dernière version |
 |---|---|---|
 | **iNiR** (celui-ci) | La base : services, configuration, Settings, l'assistant de bienvenue, setup et mise à jour, l'hôte des plugins | ![](https://img.shields.io/github/v/release/snowarch/iNiR?label=&style=flat-square&color=111111) |
-| [inir-hub](https://github.com/snowarch/inir-hub) | Tous les plugins : les trois familles, composants, thèmes, widgets, applications web | [inir.space/hub](https://inir.space/hub) |
+| [inir-hub](https://github.com/snowarch/inir-hub) | Tous les plugins : les quatre familles, composants, thèmes, widgets, applications web | [inir.space/hub](https://inir.space/hub) |
 | [qs-rs](https://github.com/snowarch/qs-rs) | Le runtime : Quickshell réécrit en Rust, avec son propre Qt | ![](https://img.shields.io/github/v/release/snowarch/qs-rs?label=&style=flat-square&color=111111) |
 | [inir-accel](https://github.com/snowarch/inir-accel) | Ce que le shell exécute en arrière-plan, en Rust : couleurs, miniatures, capteurs, recherche | ![](https://img.shields.io/github/v/release/snowarch/inir-accel?label=&style=flat-square&color=111111) |
 | [inir-cli](https://github.com/snowarch/inir-cli) | La commande `inir` : IPC, doctor, mise à jour, `inir hub` | ![](https://img.shields.io/github/v/release/snowarch/inir-cli?label=&style=flat-square&color=111111) |

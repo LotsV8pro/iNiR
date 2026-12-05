@@ -62,7 +62,11 @@ Singleton {
         : 0
 
     // Global style - centralized style detection (reactive bindings)
-    readonly property string globalStyle: root.styleConfig?.globalStyle ?? "material"
+    // The style as chosen, and the one surfaces are drawn as: Liquid is aurora cut from another glass, so everything
+    // that asks for aurora's layers gets them and only the glass itself asks for liquidEverywhere.
+    readonly property string styleId: root.styleConfig?.globalStyle ?? "material"
+    readonly property string globalStyle: root.styleId === "liquid" ? "aurora" : root.styleId
+    readonly property bool liquidEverywhere: root.styleId === "liquid"
     // Material's island skin (islands bar, island dock and sidebars, search, desktop plates): shared surfaces take it
     // from here, never from the config.
     readonly property var island: root.styleConfig?.island ?? null
@@ -101,36 +105,89 @@ Singleton {
     // Master switches for effects and animations
     property bool effectsEnabled: !Config.options?.performance?.lowPower && !_gameModeDisablesEffects
     property bool animationsEnabled: !_gameModeDisablesAnimations && !(Config.options?.performance?.reduceAnimations ?? false)
-    property bool nativeBlurSupported: false
+    property bool _niriBlurSupported: false
+    property bool _niriBlurEnabled: false
+    readonly property bool familyNativeGlass: Config.family?.glassOpacity !== undefined
+    property bool _umbrielManaged: false
+    property var _umbrielRuleAreas: []
+    readonly property bool umbrielNativeGlass: CompositorService.isUmbriel && familyNativeGlass
+        && _umbrielManaged && _umbrielRuleAreas.length > 0
+        && CompositorConfig.value({ comp: "glass", key: "enabled", fallback: true }) !== false
+    readonly property bool nativeBlurSupported: CompositorService.isRin || CompositorService.isHyprland || _niriBlurSupported
+        || (CompositorService.isUmbriel && familyNativeGlass && _umbrielManaged)
 
+    // Read the same version-matched config probe as iRiS. A disabled
+    // compositor must not leave a translucent tint over an unblurred desktop.
     Process {
-        id: nativeBlurVersionProbe
-        running: CompositorService?.niriNative ?? false
-        command: ["niri", "--version"]
+        id: nativeBlurProbe
+        running: CompositorService.niriNative
+        command: [Quickshell.shellPath("scripts/lib/accel-run"), "niri-config", "get-blur"]
         stdout: StdioCollector {
             onStreamFinished: {
-                const match = text.match(/(\d+)\.(\d+)/)
-                if (!match) {
-                    root.nativeBlurSupported = false
-                    return
+                try {
+                    const state = JSON.parse(text)
+                    root._niriBlurSupported = state.available === true
+                    root._niriBlurEnabled = state.enabled === true
+                } catch (e) {
+                    root._niriBlurSupported = false
+                    root._niriBlurEnabled = false
                 }
-                const major = Number(match[1])
-                const minor = Number(match[2])
-                root.nativeBlurSupported = major > 26 || (major === 26 && minor >= 4)
             }
         }
-        onExited: exitCode => {
-            if (exitCode !== 0)
-                root.nativeBlurSupported = false
+        onExited: code => {
+            if (code !== 0) {
+                root._niriBlurSupported = false
+                root._niriBlurEnabled = false
+            }
+        }
+    }
+    Connections {
+        target: NiriService
+        enabled: CompositorService.niriNative
+        function onConfigLoadFinished(ok: bool): void {
+            if (ok && !nativeBlurProbe.running) nativeBlurProbe.running = true
         }
     }
 
-    // Niri 26.04+ handles this request through ext-background-effect-v1. Only
-    // surfaces that publish a shape-accurate Region may use this global capability.
+    FileView {
+        id: umbrielConfig
+        path: CompositorService.isUmbriel && root.familyNativeGlass
+            ? Directories.configPath + "/umbriel/config.toml" : ""
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            root._umbrielManaged = /^# iNiR — Umbriel configuration/m.test(text())
+                && text().includes("umbriel-colors.toml")
+            if (root._umbrielManaged) CompositorConfig.ask()
+        }
+        onLoadFailed: root._umbrielManaged = false
+    }
+    function refreshNativeGlassRules(): void {
+        if (!root._umbrielManaged) return
+        umbrielGlassFile.reload()
+        CompositorConfig.readUmbriel()
+    }
+    FileView {
+        id: umbrielGlassFile
+        path: root._umbrielManaged ? Directories.stateUserPath + "/generated/umbriel-colors.toml" : ""
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            const match = /^# iNiR native glass areas: (.*)$/m.exec(text())
+            root._umbrielRuleAreas = match ? match[1].trim().split(",").filter(Boolean) : []
+        }
+        onLoadFailed: root._umbrielRuleAreas = []
+    }
+
+    // Region protocols and alpha-rule compositors have different ownership.
+    // Only a confirmed native backend enables the translucent face.
     readonly property bool compositorBlurActive: effectsEnabled
         && (Config.options?.performance?.compositorBlur ?? true)
-        && (CompositorService?.isNiri ?? false)
-        && root.nativeBlurSupported
+        && ((CompositorService.blurRegions && (CompositorService.isRin
+            || (_niriBlurSupported && _niriBlurEnabled) || (CompositorService.isHyprland && NiriService.hyprlandBlur)))
+            || umbrielNativeGlass)
 
     // A surface must name the topology it actually publishes to Niri. This is
     // stronger than a boolean claim: diagnostics can identify the geometry and
@@ -157,28 +214,66 @@ Singleton {
             return "off"
         const performance = Config.options?.performance ?? ({})
         const override = performance.blurAreas?.[area] ?? "inherit"
+        // Only the wallpaper can be bent: Liquid refracts it, unless its recipe or the area asks for the compositor's blur.
+        const liquid = root.liquidEverywhere && area !== "islands"
+        if (liquid && override === "inherit" && performance.blurBackend !== "off")
+            return !LiquidStyle.refracts && compositorBlurActive && root.blurTopologyExact(topology) ? "compositor" : "wallpaper"
         const requested = override !== "inherit" ? override : (performance.blurBackend ?? "auto")
         const topologyExact = root.blurTopologyExact(topology)
+        const nativeAvailable = compositorBlurActive && topologyExact
+            && (!CompositorService.isUmbriel || root._umbrielRuleAreas.includes(area))
         if (requested === "off" || requested === "wallpaper")
             return requested
         if (requested === "compositor")
-            return compositorBlurActive && topologyExact ? "compositor" : "wallpaper"
-        // Auto is fidelity-first. Native blur is an explicit backend choice,
-        // never a reason to replace a style-owned wallpaper material.
-        if (area === "islands" || area === "waffle")
+            return nativeAvailable ? "compositor" : "wallpaper"
+        // Families can opt into native glass on their ordinary surfaces. Other
+        // styles retain their own wallpaper material in Auto.
+        const materialGlass = root.familyNativeGlass
+            && (root.globalStyle === "material" || root.globalStyle === "cards")
+        if (materialGlass && nativeAvailable)
+            return "compositor"
+        // A desktop widget shares the wallpaper's own surface, where a compositor has nothing to blur: each one that
+        // asks for it (its Blur switch) frosts that wallpaper itself.
+        if (materialGlass && area === "widgets")
             return "wallpaper"
-        if (auroraEverywhere || angelEverywhere)
-            return "wallpaper"
-        if (editorialEverywhere && editorial.glassActive)
-            return "wallpaper"
-        if (zzzEverywhere && (root.styleConfig?.zzz?.glass ?? true))
-            return "wallpaper"
-        return "off"
+        const wantsGlass = area === "islands" || area === "waffle" || auroraEverywhere || angelEverywhere
+            || (editorialEverywhere && editorial.glassActive)
+            || (zzzEverywhere && (root.styleConfig?.zzz?.glass ?? true))
+        if (!wantsGlass)
+            return "off"
+        return (CompositorService?.isRin ?? false) && nativeAvailable ? "compositor" : "wallpaper"
     }
 
     function useCompositorBlur(area: string, topology): bool {
         return blurBackendFor(area, topology) === "compositor"
     }
+
+    // A native blur request is invisible behind an opaque plate. Keep the
+    // colour token and only thin the outer material, never the controls or text.
+    function glassTint(color: color, active: bool, opacityPercent: var): color {
+        if (!active) return color
+        const percent = Number(opacityPercent ?? Config.family?.glassOpacity ?? 72)
+        return ColorUtils.applyAlpha(color, Math.min(color.a, Math.max(0.15, Math.min(1, percent / 100))))
+    }
+
+    // The lit hairline of native glass. A compositor region is a binary mask: this antialiased line stands on the step,
+    // so it belongs on drawn edges only, never along the screen's. Styles with a rule of their own keep it.
+    readonly property color glassRim: {
+        if (editorialEverywhere || regaliaEverywhere || cookieEverywhere || zzzEverywhere || inirEverywhere)
+            return colors.colLayer0Border
+        const strength = Math.max(0, Math.min(1, Number(Config.family?.glassEdge ?? 8) / 100))
+        return Qt.rgba(1, 1, 1, m3colors.darkmode ? strength : Math.min(1, strength * 4))
+    }
+    function glassBorder(color: color, active: bool): color {
+        return active ? glassRim : color
+    }
+
+    // State layers: ink over whatever a surface is. A hover with a body of its own (colLayer0Hover) is that surface's
+    // dark tone at full strength, which over glass is a black plate.
+    readonly property color colInkHover: editorialEverywhere ? editorial.controlHover : regaliaEverywhere ? regalia.hoverPlate
+        : ColorUtils.applyAlpha(colors.colOnLayer0, 0.10)
+    readonly property color colInkPressed: editorialEverywhere ? editorial.controlPressed : regaliaEverywhere ? regalia.pressPlate
+        : ColorUtils.applyAlpha(colors.colOnLayer0, 0.20)
 
     // Minimal mode: panels become transparent, no backgrounds, reduced visual weight
     // Components should check this to hide backgrounds/shadows during GameMode
@@ -758,7 +853,7 @@ Singleton {
         property int normal: root.editorialEverywhere ? Math.max(5, Math.round(10 * root.editorial.radiusScale)) : root.regaliaEverywhere ? root.regalia.roundNormal : root.cookieEverywhere ? root.cookie.roundNormal : root.zzzEverywhere ? root.zzz.roundNormal : Math.max(0, Math.round(17 * scale))
         property int large: root.editorialEverywhere ? Math.max(7, Math.round(14 * root.editorial.radiusScale)) : root.regaliaEverywhere ? root.regalia.roundLarge : root.cookieEverywhere ? root.cookie.roundLarge : root.zzzEverywhere ? root.zzz.roundLarge : Math.max(0, Math.round(23 * scale))
         property int verylarge: root.editorialEverywhere ? Math.max(9, Math.round(18 * root.editorial.radiusScale)) : root.regaliaEverywhere ? root.regalia.panelRadius : root.cookieEverywhere ? root.cookie.panelRadius : root.zzzEverywhere ? root.zzz.panelRadius : Math.max(0, Math.round(30 * scale))
-        // M3's extra-large (28): cards and desktop widgets, the plate Lucid gives every widget.
+        // M3's extra-large (28): cards and desktop widgets, the plate every desktop widget sits on.
         property int extralarge: root.editorialEverywhere ? Math.max(9, Math.round(18 * root.editorial.radiusScale)) : root.regaliaEverywhere ? root.regalia.roundLarge : root.cookieEverywhere ? root.cookie.roundLarge : root.zzzEverywhere ? root.zzz.roundLarge : Math.max(0, Math.round(28 * scale))
         property int full: root.zzzEverywhere ? (root.zzz.round ? 9999 : root.zzz.controlRadius) : 9999
         property int screenRounding: large
@@ -826,7 +921,7 @@ Singleton {
             property var numbers: ({
                 "ROND": 100,
             })
-            // Figures in Google Sans Flex round out as they grow (Lucid's display roles): a big reading is soft, a small
+            // Figures in Google Sans Flex round out as they grow (the display roles): a big reading is soft, a small
             // one stays plain, and the optical size snaps to a few stops so each size doesn't build its own glyphs.
             function numbersAt(px: real): var {
                 const stops = [9, 13, 18, 28, 48, 96]
@@ -1041,7 +1136,13 @@ Singleton {
         // Transparency levels — read from Config with revision dependency for live reactivity
         // Config.revision forces re-evaluation when setNestedValue writes (JS bracket notation
         // on nested JsonObjects doesn't trigger QML property notifications)
-        readonly property var _cfg: { Config.revision; return root.styleConfig?.aurora?.transparency ?? null }
+        // Liquid's layers come from its own tint: the glass carries the panel, so what lies on it stays sheer.
+        readonly property var _liquid: {
+            const tint = LiquidStyle.tint
+            return { overlay: 1 - tint, subSurface: 0.5 + 0.4 * (1 - tint), popup: 1 - Math.min(0.92, tint + 0.08),
+                tooltip: 1 - Math.min(0.94, tint + 0.2), layer: 0.4 + 0.4 * (1 - tint) }
+        }
+        readonly property var _cfg: { Config.revision; return root.liquidEverywhere ? _liquid : (root.styleConfig?.aurora?.transparency ?? null) }
         readonly property real overlayTransparentize: (_cfg?.overlay ?? 0.30) * _lightFactor
         // Over Niri's own blur the tint is the one glass lays over its wallpaper copy, so both backends read alike.
         readonly property real compositorOverlayTransparentize: overlayTransparentize
@@ -1058,7 +1159,7 @@ Singleton {
         readonly property bool _tonedBackdrop: root.auroraEverywhere && root.effectsEnabled
         readonly property real backdropContrast: _tonedBackdrop ? (root._auroraLightMode ? -0.45 : -0.4) : 0
         readonly property real backdropBrightness: _tonedBackdrop ? (root._auroraLightMode ? 0.2 : -0.15) : 0
-        readonly property real wallpaperColor: { Config.revision; return Math.max(0, Math.min(1, root.styleConfig?.aurora?.wallpaperColor ?? 0.55)) }
+        readonly property real wallpaperColor: { Config.revision; return root.liquidEverywhere ? 0.85 : Math.max(0, Math.min(1, root.styleConfig?.aurora?.wallpaperColor ?? 0.55)) }
         readonly property real backdropSaturation: wallpaperColor / (1 + backdropContrast) - 1
         // The darkest the pressed backdrop gets (black under it).
         readonly property real backdropFloor: Math.max(0, -0.5 * backdropContrast + backdropBrightness)

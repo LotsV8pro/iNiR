@@ -34,12 +34,11 @@ Singleton {
         property Notification notification
         property list<var> actions: notification?.actions.map((action) => ({
             "identifier": action.identifier,
-            "text": action.identifier === "default" && String(action.text ?? "").trim().length === 0
-                ? Translation.tr("Open") : action.text,
+            "text": action.text,
         })) ?? []
         property bool popup: false
         property bool isTransient: notification?.hints.transient ?? false
-        property string appIcon: notification?.appIcon ?? ""
+        property string appIcon: root.appIconOf(notification)
         property string appName: notification?.appName ?? ""
         // The sender's desktop entry (the protocol's desktop-entry hint), when it gives one: the app's identity.
         property string desktopEntry: notification?.desktopEntry ?? ""
@@ -50,7 +49,7 @@ Singleton {
         readonly property bool canReply: notification?.hasInlineReply ?? false
         readonly property string replyHint: notification?.inlineReplyPlaceholder ?? ""
         property double time
-        property string urgency: notification?.urgency.toString() ?? "normal"
+        property int urgency: notification?.urgency ?? NotificationUrgency.Normal
         property Timer timer
 
         onNotificationChanged: {
@@ -265,8 +264,7 @@ Singleton {
             }
             groups[appName].notifications.push(notif)
             groups[appName].time = root.latestTimeForApp[appName] || notif.time
-            // Check critical urgency
-            if (notif.urgency === "Critical") {
+            if (notif.urgency === NotificationUrgency.Critical) {
                 groups[appName].hasCritical = true
             }
         }
@@ -292,6 +290,17 @@ Singleton {
         const name = String(source?.appName ?? "")
         const found = name.length > 0 ? DesktopEntries.heuristicLookup(name) : null
         return root._normalizeAppKey(found?.id ?? (name.length > 0 ? name : source?.appIcon))
+    }
+
+    function appIconOf(source): string {
+        const own = String(source?.appIcon ?? "")
+        if (own.length > 0 || String(source?.image ?? "").startsWith("image://icon/"))
+            return own
+        const hinted = String(source?.desktopEntry ?? "").replace(/\.desktop$/, "")
+        const name = String(source?.appName ?? "")
+        const entry = (hinted.length > 0 ? DesktopEntries.byId(hinted) : null)
+            ?? (name.length > 0 ? AppSearch.lookupDesktopEntry(name) : null)
+        return String(entry?.icon ?? "")
     }
 
     // Delivered quietly (Apple's term): into the history, with no banner, sound, unread mark or reaction.
@@ -564,6 +573,7 @@ Singleton {
         root._discardingIds.add(id);
 
         root._log("[Notifications] Discarding notification with ID: " + id);
+        const sender = root._sender(id);
         const index = root.list.findIndex((notif) => notif.notificationId === id);
         if (index !== -1) {
             const notif = root.list[index];
@@ -579,10 +589,7 @@ Singleton {
             // Destroy the Notif QML object to prevent memory leak
             notif.destroy();
         }
-        const notifServerIndex = (root.notifServer?.trackedNotifications.values ?? []).findIndex((notif) => notif.id + root.idOffset === id);
-        if (notifServerIndex !== -1) {
-            (root.notifServer?.trackedNotifications.values ?? [])[notifServerIndex].dismiss()
-        }
+        if (sender?.tracked) sender.dismiss();
         root.discard(id); // Emit signal
 
         // Remove from re-entrancy guard after dismiss chain completes
@@ -606,9 +613,7 @@ Singleton {
         for (const notif of doomed) {
             const id = notif.notificationId
             root._discardingIds.add(id);
-            const tracked = (root.notifServer?.trackedNotifications.values ?? []).find(server => server.id + root.idOffset === id)
-            if (tracked)
-                tracked.dismiss()
+            if (notif.notification?.tracked) notif.notification.dismiss();
             root.discard(id);
             notif.destroy();
             Qt.callLater(() => root._discardingIds.delete(id));
@@ -622,7 +627,7 @@ Singleton {
         const back = root.lastCleared.map(n => notifComponent.createObject(root, {
             "notificationId": n.notificationId,
             "actions": [],
-            "appIcon": n.appIcon,
+            "appIcon": root.appIconOf(n),
             "appName": n.appName,
             "desktopEntry": n.desktopEntry ?? "",
             "body": n.body,
@@ -651,9 +656,7 @@ Singleton {
         root.list = []
         triggerListChange()
         notifFileView.setText(stringifyList(root.list));
-        (root.notifServer?.trackedNotifications.values ?? []).forEach((notif) => {
-            notif.dismiss()
-        })
+        Array.from(root.notifServer?.trackedNotifications.values ?? []).forEach(notif => notif.dismiss())
         root.discardAll();
     }
 
@@ -692,82 +695,60 @@ Singleton {
                t.includes("abrir") || t.includes("ver") || t.includes("mostrar");
     }
 
-    function _focusOrLaunchFromNotifServerNotif(notifServerNotif): void {
-        if (!notifServerNotif) return;
+    function _sender(id) {
+        return root.list.find(notif => notif.notificationId === id)?.notification ?? null
+    }
 
-        const appName = String(notifServerNotif.appName ?? "");
-        const appIcon = String(notifServerNotif.appIcon ?? "");
-        const summary = String(notifServerNotif.summary ?? "");
-
-        const patterns = [appIcon, appName, summary]
-            .filter(s => s && s.length > 0)
-            .map(s => s.toLowerCase());
-
-        if (CompositorService.isNiri) {
-            for (const w of (NiriService.windows ?? [])) {
-                const wAppId = String(w.app_id ?? "").toLowerCase();
-                const wTitle = String(w.title ?? "").toLowerCase();
-                if (patterns.some(p => wAppId.includes(p) || wTitle.includes(p))) {
-                    NiriService.focusWindow(w.id);
-                    return;
-                }
-            }
+    function _focusSender(sender, launch: bool): void {
+        if (!sender || sender.appName === "iNiR") return
+        const lower = text => String(text ?? "").toLowerCase()
+        const keys = [sender.desktopEntry, sender.appIcon, sender.appName].map(lower)
+            .filter(key => key.length > 0 && !key.includes("/"))
+        const name = lower(sender.appName)
+        const windows = CompositorService.isNiri
+            ? (NiriService.windows ?? []).map(w => ({ appId: w.app_id, title: w.title, raise: () => NiriService.focusWindow(w.id) }))
+            : (ToplevelManager.toplevels?.values ?? []).map(tl => ({ appId: tl.appId, title: tl.title, raise: () => tl.activate() }))
+        const window = windows.find(w => keys.some(key => lower(w.appId).includes(key)))
+            ?? (name.length > 0 ? windows.find(w => lower(w.title).includes(name)) : undefined)
+        if (window) {
+            window.raise()
+            return
         }
+        if (!launch) return
+        const entry = keys.map(key => AppSearch.lookupDesktopEntry(key)).find(found => !!found)
+        if (entry) AppSearch.launchEntry(entry)
+    }
 
-        for (const tl of (ToplevelManager.toplevels?.values ?? [])) {
-            const tlAppId = String(tl.appId ?? "").toLowerCase();
-            const tlTitle = String(tl.title ?? "").toLowerCase();
-            if (patterns.some(p => tlAppId.includes(p) || tlTitle.includes(p))) {
-                if (tl.activate) tl.activate();
-                return;
-            }
+    function open(id): void {
+        const sender = root._sender(id)
+        if ((sender?.actions ?? []).some(action => action.identifier === "default")) {
+            root.attemptInvokeAction(id, "default")
+            return
         }
-
-        const lookupKeys = [appIcon, appName]
-            .filter(s => s && s.length > 0);
-        for (const key of lookupKeys) {
-            const de = DesktopEntries.heuristicLookup(key);
-            if (de) {
-                AppSearch.launchEntry(de);
-                return;
-            }
-        }
-
-        if (appIcon && appIcon.length > 0) {
-            const cmd = "gtk-launch \"" + appIcon + "\" || \"" + appIcon + "\"";
-            ShellExec.execCmd(cmd);
-        }
+        root._focusSender(sender ?? root.list.find(notif => notif.notificationId === id), true)
+        root.timeoutNotification(id)
     }
 
     // A typed answer to a notification that takes one; the sender closes it or sends a new one.
     function replyTo(id, text) {
         const reply = String(text ?? "").trim()
         if (reply.length === 0) return false
-        const notif = (root.notifServer?.trackedNotifications.values ?? []).find((n) => n.id + root.idOffset === id)
+        const notif = root._sender(id)
         if (!notif?.hasInlineReply) return false
         notif.sendInlineReply(reply)
         return true
     }
 
     function attemptInvokeAction(id, notifIdentifier) {
-        _log("[Notifications] Attempting to invoke action with identifier: " + notifIdentifier + " for notification ID: " + id);
-        const notifServerIndex = (root.notifServer?.trackedNotifications.values ?? []).findIndex((notif) => notif.id + root.idOffset === id);
-        _log("Notification server index: " + notifServerIndex);
-        if (notifServerIndex !== -1) {
-            const notifServerNotif = (root.notifServer?.trackedNotifications.values ?? [])[notifServerIndex];
-            const action = notifServerNotif?.actions?.find((action) => action.identifier === notifIdentifier);
-
-            if (action) {
-                action.invoke()
-                if (notifServerNotif.appName !== "iNiR" && root._isViewLikeAction(action.text)) {
-                    root._focusOrLaunchFromNotifServerNotif(notifServerNotif)
-                }
-            } else {
-                console.warn("[Notifications] Action not found: " + notifIdentifier)
-            }
-        }
-        else {
-            _log("Notification not found in server: " + id)
+        const sender = root._sender(id)
+        const action = sender?.actions?.find(action => action.identifier === notifIdentifier)
+        if (action) {
+            action.invoke()
+            const viewing = root._isViewLikeAction(action.text)
+            if (viewing || action.identifier === "default")
+                root._focusSender(sender, viewing)
+        } else if (sender) {
+            console.warn("[Notifications] " + (sender.appName || "A sender") + " offers no action " + notifIdentifier)
         }
         root.discardNotification(id);
     }
@@ -855,6 +836,12 @@ Singleton {
         silent = Config.options?.notifications?.silent ?? false
     }
 
+    function _urgencyOf(value): int {
+        const said = String(value ?? "").toLowerCase()
+        const at = Math.max(["0", "1", "2"].indexOf(said), ["low", "normal", "critical"].indexOf(said))
+        return at >= 0 ? at : NotificationUrgency.Normal
+    }
+
     FileView {
         id: notifFileView
         path: Qt.resolvedUrl(filePath)
@@ -864,14 +851,14 @@ Singleton {
                 return notifComponent.createObject(root, {
                     "notificationId": notif.notificationId,
                     "actions": [], // Notification actions are meaningless if they're not tracked by the server or the sender is dead
-                    "appIcon": notif.appIcon,
+                    "appIcon": root.appIconOf(notif),
                     "appName": notif.appName,
                     "desktopEntry": notif.desktopEntry ?? "",
                     "body": notif.body,
                     "image": notif.image,
                     "summary": notif.summary,
                     "time": notif.time,
-                    "urgency": notif.urgency,
+                    "urgency": root._urgencyOf(notif.urgency),
                 });
             }).filter(notif => notif !== null);
             // Find largest notificationId

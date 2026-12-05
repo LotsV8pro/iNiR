@@ -1,6 +1,6 @@
 # Compositors
 
-iNiR runs on two compositors: **Niri** and **Umbriel**, the compositor from the Noctalia team. The shell finds out which one it runs under by itself; you pick at the login screen, and you can have both installed. Hyprland code is still in the source from the project's early days, but it is not tested, and other compositors are not supported.
+iNiR supports **Niri** and **Umbriel**. Support for **Hyprland** 0.55 or newer with Lua configuration is experimental. iNiR detects the compositor when you log in, and you can have all three installed. Other compositors are not supported.
 
 Compositor blur needs Niri 26.04 or newer. On older versions the **Allow compositor blur** switch is hidden.
 
@@ -42,9 +42,9 @@ iNiR keeps its Niri settings in `~/.config/niri/config.d/`:
 
 ### Add it
 
-With iNiR installed, install Umbriel from your distribution (CachyOS has it; on Arch it is `umbriel-git` in the AUR; on Fedora, Terra's `umbriel-nightly`; elsewhere [its guide](https://docs.noctalia.dev/umbriel/installation/)), log out and pick **Umbriel** at the login screen. Nothing else: on that first login iNiR puts its config in `~/.config/umbriel/`, brings your Niri keybinds and keyboard layout along, and the shell starts as it does on Niri. A config of your own in `~/.config/umbriel/` is never touched.
+With iNiR installed, install Umbriel from your distribution (CachyOS has it; on Arch it is `umbriel-git` in the AUR; on Fedora, Terra's `umbriel-nightly`; on Debian trixie and sid and Ubuntu 26.04 and 26.10, Noctalia's APT repository; on AerynOS and Void, `inir compositor add umbriel` builds it; elsewhere [its guide](https://docs.noctalia.dev/umbriel/installation/)), log out and pick **Umbriel** at the login screen. Nothing else: on that first login iNiR puts its config in `~/.config/umbriel/`, brings your Niri keybinds and keyboard layout along, and the shell starts as it does on Niri. A config of your own in `~/.config/umbriel/` is never touched.
 
-`inir compositor add umbriel` does the same from a terminal, and installs Umbriel too where iNiR knows how (CachyOS's repository, then the AUR on Arch; on Fedora from Terra, which it adds first).
+`inir compositor add umbriel` does the same from a terminal, and installs Umbriel too where iNiR knows how (CachyOS's repository, then the AUR on Arch; on Fedora from Terra and on Debian and Ubuntu from Noctalia's APT repository, each added first; on AerynOS and Void, which don't package it, it builds a pinned commit into `/usr/local`). Umbriel's screen-sharing portal comes with it each time, so screen sharing works on that first login.
 
 The installer asks where iNiR runs. **Niri and Umbriel** sets iNiR up on both (it installs Umbriel when it is missing); **Niri only**, offered when Umbriel is already installed, leaves Umbriel exactly as it is: no config, and the shell does not start there. Without a terminal to ask, `./setup install --compositor niri|umbriel|both` picks; with none of them, Umbriel gets iNiR the first time you log into it. When another shell is installed, or Umbriel already has a config of your own, the question defaults to **Niri only**, and `-y` with another shell kept picks it too. `inir compositor remove umbriel` takes iNiR off Umbriel later, `inir compositor add umbriel` brings it back, and `inir compositor` alone shows what is installed, what starts iNiR and your pick.
 
@@ -76,3 +76,34 @@ Keys Umbriel adds: **Mod+W** tabs a column, **Mod+P** pins a window, **Mod+Shift
 - **Compositor blur**: iRiS's *Blur* glass asks Umbriel to blur behind the shell through a layer rule. Material and Waffle use their own glass.
 - Window previews are stills, refreshed when you open a surface that shows them; on Niri they can be live.
 - Alt+Tab is iNiR's switcher. Screenshots of a whole screen or a region use `inir region`, as on Niri.
+
+## Hyprland
+
+Experimental. Settings and shell surfaces were tested in a Hyprland 0.57 nest. First login from the greeter without an existing Hyprland configuration has not yet been verified.
+
+[Hyprland](https://hypr.land) keeps its own layouts: **dwindle** (its default: each new window splits the one in focus), **main and stack** (master), **scrolling** columns and **one at a time** (monocle). iNiR's keys follow the layout of the workspace in front, and **Mod+Shift+Tab** moves that workspace to the next layout.
+
+### Add it
+
+Install Hyprland 0.55 or newer from your distribution, log out and pick **Hyprland** at the login screen. With no config in `~/.config/hypr/`, or the one Hyprland writes for itself, iNiR puts its own there on that first login and the shell starts with Hyprland's session (`hyprland-session.target`). A `hyprland.lua` of your own is never touched: `inir compositor add hyprland` moves it to `hyprland.lua.inir-old-<date>` (and your `config.d/` to `config.d.inir-old-<date>`), puts iNiR's in, brings your Niri keys and keyboard along and wires `inir.service` to Hyprland. `inir compositor remove hyprland` takes iNiR off Hyprland again.
+
+### Where Hyprland settings live
+
+| File | Controls |
+|---|---|
+| `hyprland.lua` | Loads the rest, in order |
+| `config.d/10-input.lua` | Keyboard, touchpad, cursor and gestures |
+| `config.d/20-layout.lua` | Layouts, gaps, corners, shadows and blur |
+| `config.d/30-window-rules.lua` | Window rules |
+| `config.d/40-environment.lua` | Environment variables for apps |
+| `config.d/50-startup.lua` | Processes started at login, including **Settings › Autostart** |
+| `config.d/60-animations.lua` | Animations |
+| `config.d/70-binds.lua` | Keybinds |
+| `config.d/80-layer-rules.lua` | Layer rules for the shell |
+| `config.d/60-from-niri.lua` | Your Niri keyboard and the keys you added there, written by iNiR |
+| `config.d/90-user-extra.lua` | Your own settings. Updates never touch it |
+| `config.d/95-settings.lua` | What you change in Settings. It loads last, so a key set here and in `90-user-extra.lua` follows Settings |
+
+Settings shows Hyprland's own options: **Settings › Hyprland** in Material, the **Hyprland** group in iRiS, **Windows & layout** in Waffle. Screens (scale, resolution, refresh rate, rotation, variable refresh), the layout and its options, gaps, borders, corners, shadows, blur, opacity, keyboard, mouse, touchpad and pointer apply at once through `hyprctl reload`; a display change goes back by itself after 15 seconds unless you keep it. A `hyprland.lua` of your own loads Settings' file with `pcall(require, "./config.d/95-settings")` at its end; Settings says so when it is missing, and iRiS adds it for you.
+
+`inir update` and every Hyprland login refresh the files of iNiR's you never changed and keep the ones you did. Colours for borders follow your theme through `~/.local/state/quickshell/user/generated/hyprland-colors.lua`. Check a change with `hyprctl configerrors`.

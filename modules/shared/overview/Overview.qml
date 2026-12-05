@@ -10,7 +10,6 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
-import Quickshell.Hyprland
 
 Scope {
     id: overviewScope
@@ -109,10 +108,6 @@ Scope {
                 && !GameMode.active
             readonly property bool orbitWallpaperBlurActive: root.orbitMode
                 && root.orbitWallpaperBlurConfigured
-            readonly property HyprlandMonitor monitor: CompositorService.isHyprland ? Hyprland.monitorFor(root.screen) : null
-            property bool monitorIsFocused: CompositorService.isHyprland 
-                ? (Hyprland.focusedMonitor?.id == monitor?.id)
-                : (NiriService.currentOutput === root.screen?.name)
             readonly property bool activeScreenOnly: Config.options?.overview?.activeScreenOnly ?? true
             readonly property bool isTargetOutput:
                 GlobalStates.overviewPresentationOutput === (root.modelData?.name ?? "")
@@ -763,7 +758,7 @@ Scope {
             WlrLayershell.namespace: root.orbitMode ? "quickshell:orbit" : "quickshell:overview"
             WlrLayershell.layer: WlrLayer.Overlay
             // Keyboard focus only on the monitor that should show
-            WlrLayershell.keyboardFocus: root.shouldShow
+            WlrLayershell.keyboardFocus: PolkitService.active ? WlrKeyboardFocus.None : root.shouldShow
                 && !root.applicationDragActive
                 && !GlobalStates.regionSelectorOpen
                 ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -1019,11 +1014,6 @@ Scope {
                         workspace.output === screenName && workspace.idx === targetIdx)
                     if (targetWorkspace)
                         NiriService.switchToWorkspaceById(targetWorkspace.id)
-                } else if (CompositorService.isHyprland) {
-                    if (!root.isTargetOutput)
-                        return;
-                    const wsNumber = ov.switchWorkspaceIndex;
-                    Hyprland.dispatch(`workspace ${wsNumber}`);
                 }
             }
 
@@ -1308,8 +1298,6 @@ Scope {
                                 const currentIndex = workspaces.findIndex(workspace => workspace.is_active)
                                 if (currentIndex > 0)
                                     NiriService.switchToWorkspaceById(workspaces[currentIndex - 1].id)
-                            } else {
-                                Hyprland.dispatch("workspace r-1");
                             }
                         }
                     } else if (event.key === Qt.Key_PageDown
@@ -1326,8 +1314,6 @@ Scope {
                                 const currentIndex = workspaces.findIndex(workspace => workspace.is_active)
                                 if (currentIndex >= 0 && currentIndex < workspaces.length - 1)
                                     NiriService.switchToWorkspaceById(workspaces[currentIndex + 1].id)
-                            } else {
-                                Hyprland.dispatch("workspace r+1");
                             }
                         }
                     } else if (root.orbitMode && (root.orbitOptions.keyboardNavigation ?? true)
@@ -1360,7 +1346,7 @@ Scope {
                     searchingText: root.searchingText
                     panelVisible: root.visible
                     // Centered mode: limit search results to 60% of screen height
-                    availableHeight: Math.max(220, root.height * 0.6)
+                    availableHeight: Math.round(Math.max(220, root.height * 0.6))
                     onSearchingTextChanged: if (searchingText !== root.searchingText) root.searchingText = searchingText
                 }
 
@@ -1401,7 +1387,7 @@ Scope {
                         ? (CompositorService.isNiri
                             ? (root.orbitStageMode === "orbital" ? orbitalComponent : niriComponent)
                             : null)
-                        : (CompositorService.isNiri ? niriComponent : hyprComponent)
+                        : (CompositorService.isNiri ? niriComponent : null)
                     onStatusChanged: {
                         if (status === Loader.Ready && root.orbitMode && root.shouldShow) {
                             Qt.callLater(root.startOrbitPresentation)
@@ -1518,14 +1504,6 @@ Scope {
                 }
 
                 Component {
-                    id: hyprComponent
-                    OverviewWidget {
-                        panelWindow: root
-                        visible: (root.searchingText == "")
-                    }
-                }
-
-                Component {
                     id: niriComponent
                     OverviewNiriWidget {
                         panelWindow: root
@@ -1551,7 +1529,7 @@ Scope {
                         availableWidth: root.orbitWorkingWidth
                             * Math.max(0.6, Math.min(1.0,
                                 (root.orbitOptions.maxPanelWidthPercent ?? 92) / 100))
-                        availableHeight: Math.max(1, root.height * 0.66)
+                        availableHeight: Math.round(Math.max(1, root.height * 0.66))
                         visible: root.searchingText == ""
                     }
                 }
@@ -1560,7 +1538,7 @@ Scope {
                     id: allAppsGridComponent
                     OverviewAllAppsGrid {
                         panelVisible: root.visible
-                        availableHeight: Math.max(400, root.height * 0.78)
+                        availableHeight: Math.round(Math.max(400, root.height * 0.78))
                         onAppLaunched: GlobalStates.overviewOpen = false
                     }
                 }
@@ -1577,7 +1555,7 @@ Scope {
                         OverviewDashboard {
                             panelVisible: root.visible
                             availableWidth: dashboardPanel.parent?.width ?? root.width
-                            availableHeight: Math.max(260, root.height * 0.78)
+                            availableHeight: Math.round(Math.max(260, root.height * 0.78))
                         }
                     }
 

@@ -37,6 +37,21 @@ Singleton {
     readonly property string interfaceRole: "interface"
     readonly property string apiKeyEnvVarName: "API_KEY"
 
+    property string _opencodeSessionId: ""
+
+    function _opencodeSessionKey(): string {
+        if (root._opencodeSessionId.length === 0) {
+            root._opencodeSessionId = "inir-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10)
+        }
+        return root._opencodeSessionId
+    }
+
+    function _isOpenCodeTarget(model): bool {
+        const providerId = model?.provider_id ?? ""
+        if (providerId === "opencode-zen" || providerId === "opencode-go") return true
+        return String(model?.endpoint ?? "").includes("opencode.ai")
+    }
+
     signal responseFinished()
 
     /// Shared multi-provider AI service. It supports Gemini, OpenAI-compatible chat and Responses APIs, Mistral and
@@ -242,19 +257,11 @@ Singleton {
         return (root.apiKeys[model.key_id]?.length ?? 0) > 0
     }
 
-    function publicCredentialForModel(model): string {
-        // OpenCode itself uses the literal public credential for Zen's free
-        // catalog when no private account key is configured.
-        if ((model?.provider_id ?? "") === "opencode-zen" && model?.free === true)
-            return "public"
-        return ""
-    }
-
+    // Zen's keyless free lane answers only OpenCode itself ("Free models work in OpenCode"), so every Zen model needs a key.
     function credentialForModel(model): string {
         if (!model?.requires_key) return ""
         if (!root.apiKeysLoaded) return ""
-        const stored = root.apiKeys[model.key_id] ?? ""
-        return stored.length > 0 ? stored : root.publicCredentialForModel(model)
+        return root.apiKeys[model.key_id] ?? ""
     }
 
     function modelCanRun(model): bool {
@@ -1281,6 +1288,7 @@ Singleton {
         root.tokenCount.input = -1;
         root.tokenCount.output = -1;
         root.tokenCount.total = -1;
+        root._opencodeSessionId = ""
     }
 
     FileView {
@@ -1327,8 +1335,7 @@ Singleton {
                 return
             }
 
-            // Resolve the stored provider key first. Zen free models use the
-            // same public credential fallback as the official OpenCode client.
+            // Resolve the stored provider key first.
             if (model?.requires_key && !KeyringStorage.loaded) {
                 KeyringStorage.fetchKeyringData()
                 root._pendingRequest = true
@@ -1366,6 +1373,9 @@ Singleton {
 
             let requestHeaders = {
                 "Content-Type": "application/json",
+            }
+            if (root._isOpenCodeTarget(model)) {
+                requestHeaders["x-opencode-session"] = root._opencodeSessionKey()
             }
             
             /* Create local message object */

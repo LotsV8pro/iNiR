@@ -1,25 +1,9 @@
 <p align="center">
-  <img src="../shots/readme-hero.webp" alt="使用中的 iRiS 桌面：Island 在仪表盘小组件上方播放音乐" width="100%">
+  <img src="../images/readme/header.webp" alt="iNiR: 使用中的 iRiS 桌面：Island 在仪表盘小组件上方播放音乐" width="100%">
 </p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="../images/readme/mark-light.svg">
-    <img src="../images/readme/mark-dark.svg" alt="" width="56">
-  </picture>
-</p>
-
-<h1 align="center">iNiR</h1>
 
 <p align="center">
   为 <a href="https://github.com/YaLTeR/niri">Niri</a> 和 <a href="https://github.com/noctalia-dev/umbriel">Umbriel</a> 打造的完整桌面外壳。选一个系列，按你的喜好定制，用一条命令保持更新。
-</p>
-
-<p align="center">
-  <a href="https://github.com/snowarch/iNiR/releases/latest"><img src="https://img.shields.io/github/v/release/snowarch/iNiR?style=flat-square&label=release&color=111111" alt="Latest release"></a>
-  <a href="https://github.com/snowarch/iNiR/stargazers"><img src="https://img.shields.io/github/stars/snowarch/iNiR?style=flat-square&color=111111" alt="Stars"></a>
-  <a href="https://discord.gg/pAPTfAhZUJ"><img src="https://img.shields.io/badge/discord-join-111111?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
-  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-111111?style=flat-square" alt="GPL-3.0"></a>
 </p>
 
 <p align="center">
@@ -43,8 +27,9 @@
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="../shots/readme-material.webp" alt="Material" width="100%"><br><sub><b>Material</b> · 可放在任意边缘的栏、侧边栏、概览，以及全局样式</sub></td>
-<td width="50%" valign="top"><img src="../shots/readme-waffle.webp" alt="Waffle" width="100%"><br><sub><b>Waffle</b> · Windows 11 的任务栏和操作中心</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-material.webp" alt="Material" width="100%"><br><sub><b>Material</b> · 可放在任意边缘的栏、侧边栏、概览，以及全局样式</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-waffle.webp" alt="Waffle" width="100%"><br><sub><b>Waffle</b> · Windows 11 的任务栏、开始菜单和面板，采用 Fluent 或 Liquid 玻璃风格</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-nihil.webp" alt="NiHiL" width="100%"><br><sub><b>NiHiL</b> · 可放在任意边缘的悬浮玻璃栏，以及一个包含每个页面的仪表盘</sub></td>
 </tr>
 </table>
 
@@ -66,7 +51,7 @@ cd inir
 ./setup install
 ```
 
-Arch、Fedora、Debian、Ubuntu、Void 和 NixOS。[安装指南](https://inir.space/docs/install/) 列出了每个系统所需的内容。它可以运行在 Niri 和 Umbriel 上：[合成器](https://inir.space/docs/compositors/) 说明了如何添加 Umbriel。
+Arch、Fedora、Debian、Ubuntu、Void、AerynOS 和 NixOS。[安装指南](https://inir.space/docs/install/) 列出了每个系统所需的内容。它可以运行在 Niri 和 Umbriel 上：[合成器](https://inir.space/docs/compositors/) 说明了如何添加 Umbriel。
 
 ## 更新
 
@@ -84,7 +69,7 @@ iNiR 是一个基础，外加围绕它的各个部分，每个部分都在自己
 | 仓库 | 内容 | 最新版本 |
 |---|---|---|
 | **iNiR**（本仓库） | 基础：服务、配置、Settings、欢迎向导、setup 与更新、插件宿主 | ![](https://img.shields.io/github/v/release/snowarch/iNiR?label=&style=flat-square&color=111111) |
-| [inir-hub](https://github.com/snowarch/inir-hub) | 所有插件：三个系列、组件、主题、小部件、网页应用 | [inir.space/hub](https://inir.space/hub) |
+| [inir-hub](https://github.com/snowarch/inir-hub) | 所有插件：四个系列、组件、主题、小部件、网页应用 | [inir.space/hub](https://inir.space/hub) |
 | [qs-rs](https://github.com/snowarch/qs-rs) | 运行时：用 Rust 重写的 Quickshell，自带 Qt | ![](https://img.shields.io/github/v/release/snowarch/qs-rs?label=&style=flat-square&color=111111) |
 | [inir-accel](https://github.com/snowarch/inir-accel) | 在后台运行的部分，用 Rust 编写：颜色、缩略图、传感器、搜索 | ![](https://img.shields.io/github/v/release/snowarch/inir-accel?label=&style=flat-square&color=111111) |
 | [inir-cli](https://github.com/snowarch/inir-cli) | `inir` 命令：IPC、诊断、更新、`inir hub` | ![](https://img.shields.io/github/v/release/snowarch/inir-cli?label=&style=flat-square&color=111111) |

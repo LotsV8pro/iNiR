@@ -4,12 +4,27 @@ import QtQuick
 import QtQuick.Effects
 
 import qs.modules.common
+import qs.modules.common.functions
+import qs.services
 
 Item {
     id: root
 
     // ── Public API ──────────────────────────────────────────────────────
     property string source
+    // Keeps what it shows while something else is about to cover it.
+    property bool hold: false
+    // A video or a format Qt cannot read shows its still; until there is one, what shows stays. A file that changed
+    // under the same name (Wallpapers.fileRevisions) loads again with the usual transition.
+    readonly property string _file: Wallpapers.stillPathFor(root.source)
+    readonly property string _wanted: {
+        if (root.source === "")
+            return ""
+        if (root._file === "" || root.hold)
+            return internal.displayedSource
+        const revision = Wallpapers.stillRevision(root.source)
+        return revision === 0 ? root._file : root._file + "\n" + revision
+    }
     property int fillMode: Image.PreserveAspectCrop
     property size sourceSize
 
@@ -29,7 +44,10 @@ Item {
     // Read-only state — `ready` stays true during transitions so that
     // external consumers (blur layers, visibility guards) don't flicker.
     readonly property bool ready: img0.status === Image.Ready || img1.status === Image.Ready
+    // Nothing waits to load or to arrive: the picture asked for shows, or never will (it failed).
+    readonly property bool settled: internal.pendingSource === "" && internal.loadingSource === "" && !root._transitioning
     readonly property alias activeIndex: internal.activeIndex
+    readonly property bool showingRequested: root.ready && root._wanted.length > 0 && internal.displayedSource === root._wanted && root.settled
 
     // Transition signals for external consumers (e.g. defer magick identify)
     signal transitionStarted()
@@ -54,15 +72,12 @@ Item {
     readonly property bool _canTransition: enableTransitions && Appearance.animationsEnabled && _normalizedTransitionType(transitionType) !== "none"
     readonly property string _effectiveType: _canTransition ? _normalizedTransitionType(transitionType) : "none"
     readonly property real _zoomEnterFrom: 1.12
-    readonly property real _zoomExitTo: 0.9
     readonly property real _wipeIncomingParallax: 0.08
     readonly property real _wipeOutgoingParallax: 0.045
     readonly property real _slideExitDistance: 0.32
     readonly property real _pushDistance: 1.05
     readonly property real _crossfadeIncomingScale: 1.018
-    readonly property real _crossfadeOutgoingScale: 0.985
     readonly property real _blurFadeIncomingScale: 1.035
-    readonly property real _blurFadeOutgoingScale: 0.96
     readonly property real _blurFadeMax: 0.82
     readonly property list<real> transitionProgressCurve: _progressCurveFor(_effectiveType)
     property real _transitionWidthSnapshot: 0
@@ -143,6 +158,7 @@ Item {
     }
 
     function _cancelShaderTexturePrime(): void {
+        shaderPrimeFallback.stop()
         root._shaderTexturePrimePending = false
         root._shaderTexturePrimeSource = ""
         root._shaderTexturePrimeSwaps = 0
@@ -159,11 +175,7 @@ Item {
 
         const pending = String(internal.pendingSource ?? "")
         const inactive = internal.inactiveImage()
-        // `Image.source` is a QML url object while pendingSource is a JS string.
-        // Their printed paths can be identical and still fail strict equality.
-        // Normalize the url before comparing or the Ready frame is discarded and
-        // shader priming never starts, which can reintroduce the wallpaper flash.
-        if (pending === "" || String(inactive.source) !== pending || inactive.status !== Image.Ready)
+        if (pending === "" || inactive.entry !== pending || inactive.status !== Image.Ready)
             return
 
         root._activeShader = root._resolvedShaderName()
@@ -175,6 +187,34 @@ Item {
         root._shaderTexturePrimeSource = pending
         root._shaderTexturePrimeSwaps = 0
         root._shaderTexturePrimePending = true
+        // Static layer windows (such as Rin's Background wallpaper host) have no other animating
+        // items, so explicitly pump frame updates and guard with a short fallback timer so shader
+        // transitions never stall waiting on swap #2.
+        const win = root.Window.window
+        if (win) win.requestUpdate()
+        shaderPrimeFallback.restart()
+    }
+
+    Timer {
+        id: shaderPrimeFallback
+        interval: 90
+        repeat: false
+        onTriggered: {
+            if (!root._shaderTexturePrimePending)
+                return
+            const pending = String(internal.pendingSource ?? "")
+            const inactive = internal.inactiveImage()
+            if (pending === "" || pending !== root._shaderTexturePrimeSource
+                    || inactive.entry !== pending || inactive.status !== Image.Ready
+                    || root._transitioning) {
+                root._cancelShaderTexturePrime()
+                return
+            }
+            root._shaderTexturePrimePending = false
+            root._shaderTexturePrimeSource = ""
+            root._shaderTexturePrimeSwaps = 0
+            internal.performSwitch()
+        }
     }
 
     function _normalizedTransitionType(rawType: string): string {
@@ -306,8 +346,8 @@ Item {
             if (newSource === "") {
                 resetTransition()
                 root._transitioning = false
-                img0.source = ""
-                img1.source = ""
+                img0.entry = ""
+                img1.entry = ""
                 displayedSource = ""
                 pendingSource = ""
                 loadingSource = ""
@@ -317,20 +357,8 @@ Item {
 
             pendingSource = newSource
 
-            if (!root._canTransition) {
-                const active = activeImage()
-                active.source = newSource
-                if (activeIndex === 0)
-                    img1.source = ""
-                else
-                    img0.source = ""
-                displayedSource = newSource
-                pendingSource = ""
-                loadingSource = ""
-                resetTransition()
-                return
-            }
-
+            // Without a transition the new picture still loads in the hidden slot: set on the shown one, it emptied
+            // the slot while it decoded and the blurred backdrop behind Edit Mode flashed black at every pick.
             if (newSource === displayedSource && !root._transitioning && loadingSource === "") {
                 pendingSource = ""
                 loadingSource = ""
@@ -350,24 +378,22 @@ Item {
             if (root._transitioning)
                 return
 
+            const inactive = inactiveImage()
             if (pendingSource === "" || pendingSource === displayedSource) {
                 pendingSource = ""
                 loadingSource = ""
+                inactive.entry = ""
                 return
             }
 
-            const inactive = inactiveImage()
-            // Keep source identity normalized for the same url-vs-string reason as
-            // the shader prime guard above. Do not simplify this to `===` on the
-            // raw QML url object.
-            if (String(inactive.source) === pendingSource && inactive.status === Image.Ready) {
+            if (inactive.entry === pendingSource && inactive.status === Image.Ready) {
                 loadingSource = ""
                 root._primeShaderTexturesForPending()
                 return
             }
 
             loadingSource = pendingSource
-            inactive.source = pendingSource
+            inactive.show(pendingSource)
         }
 
         function handleReady(slotIndex: int, loadedSource: string): void {
@@ -382,22 +408,41 @@ Item {
             root._primeShaderTexturesForPending()
         }
 
-        function handleError(slotIndex: int, failedSource: string): void {
-            const inactiveIndex = activeIndex === 0 ? 1 : 0
-            if (slotIndex !== inactiveIndex)
+        function handleError(slotIndex: int, failed: string): void {
+            if (failed === "")
                 return
+            if (slotIndex === activeIndex) {
+                if (failed !== displayedSource)
+                    return
+                displayedSource = ""
+                Wallpapers.pictureUnreadable(failed.split("\n")[0])
+                return
+            }
 
-            if (failedSource !== pendingSource && failedSource !== loadingSource)
+            if (failed !== pendingSource && failed !== loadingSource)
                 return
 
             loadingSource = ""
             pendingSource = ""
             root._cancelShaderTexturePrime()
+            Wallpapers.pictureUnreadable(failed.split("\n")[0])
         }
 
         function performSwitch(): void {
             if (pendingSource === "" || pendingSource === displayedSource)
                 return
+
+            if (!root._canTransition) {
+                // Ready in the hidden slot: it takes the place at once and the old picture is let go.
+                const shown = activeImage()
+                resetTransition()
+                activeIndex = activeIndex === 0 ? 1 : 0
+                displayedSource = pendingSource
+                pendingSource = ""
+                loadingSource = ""
+                shown.entry = ""
+                return
+            }
 
             if (!root.shaderTransitionRequested)
                 root._activeShader = ""
@@ -433,7 +478,7 @@ Item {
             internal.activeIndex = internal.transitionToIndex
         _transitioning = false
         transitionState.progress = 0
-        internal.displayedSource = internal.activeImage().source
+        internal.displayedSource = internal.activeImage().entry
         internal.loadingSource = ""
         if (internal.pendingSource === internal.displayedSource)
             internal.pendingSource = ""
@@ -445,7 +490,7 @@ Item {
         // QPixmapCache because cache:true retains decoded pixmaps by URL.
         // Only clear when there's no pending source that needs the slot.
         if (internal.pendingSource === "" || internal.pendingSource === internal.displayedSource) {
-            internal.inactiveImage().source = ""
+            internal.inactiveImage().entry = ""
         }
 
         _activeShader = ""
@@ -454,7 +499,15 @@ Item {
             internal.loadPending()
     }
 
-    onSourceChanged: internal.switchTo(source)
+    on_WantedChanged: internal.switchTo(root._wanted)
+
+    // A transition that never reports its end (a shader that does not present, a clock that stopped) must not hold
+    // every later wallpaper behind it.
+    Timer {
+        interval: root.transitionDuration + 1500
+        running: root._transitioning
+        onTriggered: root._onTransitionEnd()
+    }
 
     Connections {
         target: root.Window.window
@@ -467,19 +520,26 @@ Item {
             const pending = String(internal.pendingSource ?? "")
             const inactive = internal.inactiveImage()
             if (pending === "" || pending !== root._shaderTexturePrimeSource
-                    || String(inactive.source) !== pending || inactive.status !== Image.Ready
+                    || inactive.entry !== pending || inactive.status !== Image.Ready
                     || root._transitioning) {
                 root._cancelShaderTexturePrime()
                 return
             }
 
-            if (shaderTransition.status !== ShaderEffect.Compiled)
+            if (shaderTransition.status !== ShaderEffect.Compiled) {
+                const win = root.Window.window
+                if (win) win.requestUpdate()
                 return
+            }
 
             root._shaderTexturePrimeSwaps++
-            if (root._shaderTexturePrimeSwaps < 2)
+            if (root._shaderTexturePrimeSwaps < 2) {
+                const win = root.Window.window
+                if (win) win.requestUpdate()
                 return
+            }
 
+            shaderPrimeFallback.stop()
             root._shaderTexturePrimePending = false
             root._shaderTexturePrimeSource = ""
             root._shaderTexturePrimeSwaps = 0
@@ -496,7 +556,7 @@ Item {
     function _slotVisible(slotIndex: int): bool {
         if (_transitioning)
             return internal.transitionFromIndex === slotIndex || internal.transitionToIndex === slotIndex
-        return internal.activeIndex === slotIndex && internal.slotImage(slotIndex).source !== ""
+        return internal.activeIndex === slotIndex && internal.slotImage(slotIndex).entry !== ""
     }
 
     function _slotOpacity(slotIndex: int): real {
@@ -517,17 +577,19 @@ Item {
             return (isFrom || isTo) ? 1 : 0
         case "wipe":
             return isFrom ? _lerp(1, 0.86, progress) : isTo ? _lerp(0.74, 1, progress) : 0
+        // The incoming picture covers the whole slot (scale >= 1), so the outgoing one stays opaque under it: fading both
+        // at once left the pair 25 % see-through halfway (1 - p + p^2) and every change dimmed to what lies beneath.
         case "zoom":
-            return isFrom ? (1 - progress) : isTo ? progress : 0
+            return isFrom ? 1 : isTo ? progress : 0
         case "blurFade":
-            return isFrom ? (1 - progress) : isTo ? _clamp01((progress - 0.08) / 0.92) : 0
+            return isFrom ? 1 : isTo ? _clamp01((progress - 0.08) / 0.92) : 0
         case "fadeThrough": {
             const outProgress = _clamp01(progress / 0.4)
             const inProgress = progress <= 0.5 ? 0 : _clamp01((progress - 0.5) / 0.5)
             return isFrom ? (1 - outProgress) : isTo ? inProgress : 0
         }
         default:
-            return isFrom ? (1 - progress) : isTo ? progress : 0
+            return isFrom ? 1 : isTo ? progress : 0
         }
     }
 
@@ -632,9 +694,10 @@ Item {
         const isTo = internal.transitionToIndex === slotIndex
 
         switch (_effectiveType) {
+        // The outgoing picture holds its size: shrunk under a half-faded incoming one, its edges showed what lies beneath.
         case "crossfade":
             if (isFrom)
-                return _lerp(1, _crossfadeOutgoingScale, progress)
+                return 1
             if (isTo)
                 return _lerp(_crossfadeIncomingScale, 1, progress)
             return 1
@@ -646,13 +709,13 @@ Item {
             return 1
         case "zoom":
             if (isFrom)
-                return _lerp(1, _zoomExitTo, progress)
+                return 1
             if (isTo)
                 return _lerp(_zoomEnterFrom, 1, progress)
             return 1
         case "blurFade":
             if (isFrom)
-                return _lerp(1, _blurFadeOutgoingScale, progress)
+                return 1
             if (isTo)
                 return _lerp(_blurFadeIncomingScale, 1, progress)
             return 1
@@ -725,6 +788,12 @@ Item {
 
         Image {
             id: img0
+            property string entry: ""
+            source: FileUtils.fileUrl(entry.split("\n")[0])
+            function show(next: string): void {
+                if (entry !== next && entry.split("\n")[0] === next.split("\n")[0]) entry = ""
+                entry = next
+            }
             x: root._slotX(0)
             y: root._slotY(0)
             width: root._slotRenderWidth(0)
@@ -741,9 +810,9 @@ Item {
 
             onStatusChanged: {
                 if (status === Image.Ready)
-                    internal.handleReady(0, source)
+                    internal.handleReady(0, entry)
                 else if (status === Image.Error)
-                    internal.handleError(0, source)
+                    internal.handleError(0, entry)
             }
 
             layer.enabled: root._canTransition && Appearance.effectsEnabled
@@ -771,6 +840,12 @@ Item {
 
         Image {
             id: img1
+            property string entry: ""
+            source: FileUtils.fileUrl(entry.split("\n")[0])
+            function show(next: string): void {
+                if (entry !== next && entry.split("\n")[0] === next.split("\n")[0]) entry = ""
+                entry = next
+            }
             x: root._slotX(1)
             y: root._slotY(1)
             width: root._slotRenderWidth(1)
@@ -787,9 +862,9 @@ Item {
 
             onStatusChanged: {
                 if (status === Image.Ready)
-                    internal.handleReady(1, source)
+                    internal.handleReady(1, entry)
                 else if (status === Image.Error)
-                    internal.handleError(1, source)
+                    internal.handleError(1, entry)
             }
 
             layer.enabled: root._canTransition && Appearance.effectsEnabled
@@ -919,9 +994,14 @@ Item {
     }
 
     Component.onCompleted: {
-        if (root.source !== "") {
-            img0.source = root.source
-            internal.displayedSource = root.source
+        if (root._wanted !== "") {
+            img0.entry = root._wanted
+            internal.displayedSource = root._wanted
+            // The first value also reached switchTo while the item was made, which began loading it into the
+            // other slot as a transition that then never ran: every desktop kept a second full decode for good.
+            internal.pendingSource = ""
+            internal.loadingSource = ""
+            img1.entry = ""
         }
     }
 }

@@ -1,25 +1,9 @@
 <p align="center">
-  <img src="../shots/readme-hero.webp" alt="سطح مكتب iRiS أثناء العمل: الـ Island تشغّل الموسيقى فوق أدوات لوحة المعلومات" width="100%">
+  <img src="../images/readme/header.webp" alt="iNiR: سطح مكتب iRiS أثناء العمل: الـ Island تشغّل الموسيقى فوق أدوات لوحة المعلومات" width="100%">
 </p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="../images/readme/mark-light.svg">
-    <img src="../images/readme/mark-dark.svg" alt="" width="56">
-  </picture>
-</p>
-
-<h1 align="center">iNiR</h1>
 
 <p align="center">
   صدفة سطح مكتب كاملة لـ <a href="https://github.com/YaLTeR/niri">Niri</a> و <a href="https://github.com/noctalia-dev/umbriel">Umbriel</a>. اختر عائلة، واجعلها على ذوقك، وحافظ على تحديثها بأمر واحد.
-</p>
-
-<p align="center">
-  <a href="https://github.com/snowarch/iNiR/releases/latest"><img src="https://img.shields.io/github/v/release/snowarch/iNiR?style=flat-square&label=release&color=111111" alt="Latest release"></a>
-  <a href="https://github.com/snowarch/iNiR/stargazers"><img src="https://img.shields.io/github/stars/snowarch/iNiR?style=flat-square&color=111111" alt="Stars"></a>
-  <a href="https://discord.gg/pAPTfAhZUJ"><img src="https://img.shields.io/badge/discord-join-111111?style=flat-square&logo=discord&logoColor=white" alt="Discord"></a>
-  <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-111111?style=flat-square" alt="GPL-3.0"></a>
 </p>
 
 <p align="center">
@@ -43,8 +27,9 @@
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="../shots/readme-material.webp" alt="Material" width="100%"><br><sub><b>Material</b> · شريط على أي حافة، وأشرطة جانبية، ونظرة عامة، وأنماط عامة</sub></td>
-<td width="50%" valign="top"><img src="../shots/readme-waffle.webp" alt="Waffle" width="100%"><br><sub><b>Waffle</b> · شريط مهام ومركز إجراءات على طراز Windows 11</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-material.webp" alt="Material" width="100%"><br><sub><b>Material</b> · شريط على أي حافة، وأشرطة جانبية، ونظرة عامة، وأنماط عامة</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-waffle.webp" alt="Waffle" width="100%"><br><sub><b>Waffle</b> · شريط مهام Windows 11 وقائمة ابدأ واللوحات، بزجاج Fluent أو Liquid</sub></td>
+<td width="33%" valign="top"><img src="../shots/readme-nihil.webp" alt="NiHiL" width="100%"><br><sub><b>NiHiL</b> · شريط زجاجي عائم على أي حافة ولوحة واحدة لكل الصفحات</sub></td>
 </tr>
 </table>
 
@@ -66,7 +51,7 @@ cd inir
 ./setup install
 ```
 
-Arch، Fedora، Debian، Ubuntu، Void و NixOS. يوضح [دليل التثبيت](https://inir.space/docs/install/) ما يحتاجه كل منها. يعمل على Niri وعلى Umbriel: تشرح صفحة [المُركِّبات](https://inir.space/docs/compositors/) كيفية إضافة Umbriel.
+Arch، Fedora، Debian، Ubuntu، Void، AerynOS و NixOS. يوضح [دليل التثبيت](https://inir.space/docs/install/) ما يحتاجه كل منها. يعمل على Niri وعلى Umbriel: تشرح صفحة [المُركِّبات](https://inir.space/docs/compositors/) كيفية إضافة Umbriel.
 
 ## التحديث
 
@@ -84,7 +69,7 @@ iNiR هو الأساس مع الأجزاء المحيطة به، وكل جزء �
 | المستودع | المحتوى | الأحدث |
 |---|---|---|
 | **iNiR** (هذا المستودع) | الأساس: الخدمات، والإعدادات، و Settings، ومعالج الترحيب، و setup والتحديث، ومضيف الإضافات | ![](https://img.shields.io/github/v/release/snowarch/iNiR?label=&style=flat-square&color=111111) |
-| [inir-hub](https://github.com/snowarch/inir-hub) | كل الإضافات: العائلات الثلاث، والمكونات، والسمات، والأدوات، وتطبيقات الويب | [inir.space/hub](https://inir.space/hub) |
+| [inir-hub](https://github.com/snowarch/inir-hub) | كل الإضافات: العائلات الأربع، والمكونات، والسمات، والأدوات، وتطبيقات الويب | [inir.space/hub](https://inir.space/hub) |
 | [qs-rs](https://github.com/snowarch/qs-rs) | بيئة التشغيل: Quickshell مُعاد كتابته بلغة Rust، مع Qt الخاص به | ![](https://img.shields.io/github/v/release/snowarch/qs-rs?label=&style=flat-square&color=111111) |
 | [inir-accel](https://github.com/snowarch/inir-accel) | ما تشغّله الصدفة في الخلفية، بلغة Rust: الألوان، والصور المصغّرة، والمستشعرات، والبحث | ![](https://img.shields.io/github/v/release/snowarch/inir-accel?label=&style=flat-square&color=111111) |
 | [inir-cli](https://github.com/snowarch/inir-cli) | أمر `inir`: IPC، والتشخيص، والتحديث، `inir hub` | ![](https://img.shields.io/github/v/release/snowarch/inir-cli?label=&style=flat-square&color=111111) |

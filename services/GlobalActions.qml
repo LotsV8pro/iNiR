@@ -45,8 +45,10 @@ Singleton {
         }
     })
 
+    // `inir TARGET FUNCTION ARGS...` on this shell (ShellExec.ipc).
     function runLauncher(args): void {
-        Quickshell.execDetached([Quickshell.shellPath("scripts/inir")].concat(args ?? []))
+        const words = Array.from(args ?? []).map(String)
+        if (words.length >= 2) ShellExec.ipc(words[0], words[1], words.slice(2))
     }
 
     function applyGlobalStyle(styleId: string): void {
@@ -367,6 +369,15 @@ Singleton {
             execute: () => { root.applyGlobalStyle("aurora") }
         },
         {
+            id: "style-liquid",
+            name: Translation.tr("Style: Liquid"),
+            description: Translation.tr("Switch to Liquid style"),
+            icon: "diamond",
+            category: "appearance",
+            keywords: ["style", "liquid", "theme", "glass", "refraction", "lens"],
+            execute: () => { root.applyGlobalStyle("liquid") }
+        },
+        {
             id: "style-inir",
             name: Translation.tr("Style: iNiR"),
             description: Translation.tr("Switch to iNiR style"),
@@ -605,6 +616,17 @@ Singleton {
             }
         },
         {
+            id: "media-switch-player",
+            name: Translation.tr("Switch Player"),
+            description: Translation.tr("Switch to the next media player"),
+            icon: "swap_horiz",
+            category: "media",
+            keywords: ["player", "switch", "source", "media", "music", "mpris"],
+            execute: () => {
+                MprisController.stepPlayer(1)
+            }
+        },
+        {
             id: "toggle-mute",
             name: Translation.tr("Toggle Mute"),
             description: Translation.tr("Mute or unmute audio output"),
@@ -836,7 +858,7 @@ Singleton {
             description: Translation.tr("Install Package"),
             icon: "download",
             category: "system",
-            keywords: ["install", "package", "yay", "paru", "pacman", "xbps", "aur", "setup"],
+            keywords: ["install", "package", "yay", "paru", "pacman", "xbps", "moss", "aur", "setup"],
             execute: args => {
                 if (!args || args.trim() === "") {
                     Quickshell.execDetached(["notify-send", Translation.tr("Install Package"),
@@ -854,7 +876,7 @@ Singleton {
             description: Translation.tr("Remove Package"),
             icon: "delete",
             category: "system",
-            keywords: ["remove", "uninstall", "package", "pacman", "xbps"],
+            keywords: ["remove", "uninstall", "package", "pacman", "xbps", "moss"],
             execute: args => {
                 if (!args || args.trim() === "") {
                     Quickshell.execDetached(["notify-send", Translation.tr("Remove Package"),
@@ -872,7 +894,7 @@ Singleton {
             description: Translation.tr("Run a full system update"),
             icon: "system_update_alt",
             category: "system",
-            keywords: ["update", "upgrade", "system", "pacman", "yay", "paru", "xbps"],
+            keywords: ["update", "upgrade", "system", "pacman", "yay", "paru", "xbps", "moss"],
             execute: () => { PackageSearch.updateSystem() }
         },
     ]

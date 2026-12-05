@@ -43,6 +43,8 @@ Scope {
     property bool _visible: false
     property bool _panelVisible: false  // stays true until cleanup finishes (covers exit animation)
     property bool _dismissing: false
+    // The entrance has played: the shell builds the desktop under the welcome from here (GlobalStates.bootGreetingStill).
+    property bool still: false
 
     Timer {
         id: cascadeTimer
@@ -53,7 +55,16 @@ Scope {
                 root._cascade++
             } else {
                 cascadeTimer.stop()
+                stillTimer.restart()
             }
+        }
+    }
+    Timer {
+        id: stillTimer
+        interval: Appearance.animation.elementMoveEnter.duration
+        onTriggered: {
+            root.still = true
+            GlobalStates.bootGreetingStill = true
         }
     }
 
@@ -61,7 +72,22 @@ Scope {
         id: autoDismissTimer
         interval: root.autoDismissDelay
         repeat: false
-        onTriggered: root.dismiss()
+        onTriggered: root.dismissWhenReady()
+    }
+    // The desktop opens once it stands under the welcome: on its timing alone it opened onto a wallpaper with no bar.
+    property bool held: false
+    function dismissWhenReady(): void {
+        root.held = !GlobalStates.desktopReady
+        if (!root.held)
+            root.dismiss()
+    }
+    Connections {
+        target: GlobalStates
+        enabled: root.held
+        function onDesktopReadyChanged(): void {
+            if (GlobalStates.desktopReady)
+                root.dismiss()
+        }
     }
 
     function beginEntrance(): void {
@@ -71,6 +97,7 @@ Scope {
         root._visible = true
         root._cascade = 0
         root._dismissing = false
+        root.still = false
         // Start cascade after a brief frame to let the scrim morph in.
         Qt.callLater(() => cascadeTimer.start())
         autoDismissTimer.start()
@@ -90,6 +117,8 @@ Scope {
         if (root._dismissing) return
         root._dismissing = true
         autoDismissTimer.stop()
+        stillTimer.stop()
+        GlobalStates.bootGreetingStill = true
         // Reverse: cascade collapses, then scrim fades
         root._cascade = 0
         _exitTimer.start()
@@ -124,7 +153,7 @@ Scope {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "quickshell:boot-greeting"
         WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.keyboardFocus: root._visible && !root._dismissing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        WlrLayershell.keyboardFocus: PolkitService.active ? WlrKeyboardFocus.None : root._visible && !root._dismissing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         anchors { top: true; bottom: true; left: true; right: true }
         screen: GlobalStates.primaryScreen
         implicitWidth: screen?.width ?? 1920
@@ -145,10 +174,12 @@ Scope {
 
             readonly property int blurOverflow: 64
 
+            // Drawn only through the blur: shown as well, the sharp wallpaper was one more full-screen pass a frame.
             Item {
                 id: blurSource
                 anchors.fill: parent
                 anchors.margins: -scrim.blurOverflow
+                visible: false
 
                 Image {
                     anchors.fill: parent
@@ -172,11 +203,18 @@ Scope {
                 saturation: Appearance.effectsEnabled ? 0.1 : 0
             }
 
-            // Dark scrim overlay
+            // The scheme's own surface, as thick as the wallpaper needs for the scheme's ink to read on it: a fixed dark
+            // scrim left a light scheme's dark ink grey on near black over a dark wallpaper.
             Rectangle {
                 anchors.fill: parent
-                color: Appearance.colors.colScrim
-                opacity: 0.5
+                color: Appearance.colors.colLayer0
+                opacity: {
+                    const ink = Appearance.zzzEverywhere ? Appearance.zzz.onBg : Appearance.colors.colOnLayer0
+                    const wall = Appearance.wallpaperDominantColor
+                    for (let a = 0.25; a < 0.9; a += 0.05)
+                        if (ColorUtils.contrastRatio(ink, ColorUtils.mix(Appearance.colors.colLayer0, wall, a)) >= 5) return a
+                    return 0.9
+                }
             }
 
             // Subtle vignette
@@ -303,6 +341,9 @@ Scope {
                     surface: "bootGreeting"
                     pose: "wave-loop"
                     visible: active && status !== Image.Error && !parent.dramaticBoot
+                    // She waves through the entrance and rests at the end of her loop once the desktop is being built
+                    // under the welcome: a loop held up by that work stuttered.
+                    playing: active && visible && Appearance.animationsEnabled && !(root.still && currentFrame === 0)
                 }
 
                 MascotImage {

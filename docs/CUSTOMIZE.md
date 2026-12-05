@@ -33,6 +33,9 @@ Some things are easier to change where they sit.
   background key on the widget's capsule turns its plate on and off, and it's the same setting as the Look page.
 - Waffle: **Waffle Settings › Shell Layout** places the taskbar.
 
+For the **Editorial** widget, edit the title, caption and footer in **Widget**. In iRiS, open **Look** and press
+**Choose** next to a text colour to open the colour picker. **Automatic** restores the original colour.
+
 While you drag anything (a widget, a window in the overview, a row in a Settings editor), **Esc** puts it back where
 it was and saves nothing. Long lists scroll by themselves when you hold a row near their top or bottom edge.
 
@@ -41,8 +44,8 @@ Shortcuts to apps, files and links live on the desktop too: [Desktop items](DESK
 ## The whole look
 
 - **Super+Shift+W** switches the family: Material, Waffle or iRiS. See [Panel families](PANEL_FAMILIES.md).
-- Material: **Settings › Themes › Global Style** has nine styles: Material, Cards, Aurora, Inir, Angel, Regalia, ZZZ,
-  Cookie Shapes and [Editorial](EDITORIAL_STYLE.md).
+- Material: **Settings › Themes › Global Style** has ten styles: Material, Cards, Aurora, Liquid, Inir, Angel, Regalia,
+  ZZZ, Cookie and [Editorial](EDITORIAL_STYLE.md).
 - Waffle: **Waffle Settings › Themes › Global Style** takes the same styles' colours and type and keeps Waffle's
   layouts.
 - iRiS: **iRiS Settings › Style › Themes** holds curated looks for the whole family. **Save current** keeps the look you
@@ -62,7 +65,7 @@ build your own, and choose which apps follow: terminals, browsers, Discord, Spot
 ## More from the Hub
 
 Widgets, colour themes, iRiS themes and web apps made by people who use iNiR, one click to install and one to remove.
-The three families come from there too. See [Hub](HUB.md).
+The four families come from there too. See [Hub](HUB.md).
 
 ## Your own shortcuts
 
@@ -77,14 +80,14 @@ shortcut that ships: [Keybinds](https://inir.space/docs/keybinds/).
 
 ## Displays, input and windows
 
-Niri or Umbriel draws the windows; iNiR gives it a Settings page. **Settings › Compositor** sets monitors, resolution, scale,
+Niri, Umbriel or Hyprland draws the windows; iNiR gives it a Settings page. **Settings › Compositor** sets monitors, resolution, scale,
 keyboard, touchpad, mouse, gaps, borders and window rules. See [Compositors](COMPOSITORS.md).
 
 ## The files underneath
 
 - `~/.config/inir/config.json` holds every setting. Settings writes it for you, and the shell reloads when the file
   changes, so an edit by hand shows at once.
-- `~/.config/niri/config.d/` holds Niri's settings, one file per area; `~/.config/umbriel/` holds Umbriel's. See
+- `~/.config/niri/config.d/` holds Niri's settings, one file per area; `~/.config/umbriel/` holds Umbriel's; `~/.config/hypr/` holds Hyprland's. See
   [Compositors](COMPOSITORS.md).
 
 ## Commands and scripts

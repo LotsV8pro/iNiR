@@ -76,6 +76,7 @@ source ./sdata/lib/environment-variables.sh
 source ./sdata/lib/functions.sh
 source ./sdata/lib/tui.sh
 source ./sdata/lib/package-installers.sh
+source ./sdata/lib/user-providers.sh
 source ./sdata/lib/dist-determine.sh
 source ./sdata/lib/conflicts.sh
 source ./sdata/lib/versioning.sh
@@ -357,6 +358,8 @@ repair_update_owned_state() {
     fi
     repair_qt_platform_theme || tui_warn "Could not move Qt apps to KDE's theme"
     [[ "${INIR_QT_THEME_REPAIRED:-0}" -gt 0 ]] && tui_success "Qt apps take KDE's theme (plasma-integration found)"
+    repair_java_awt_environment || tui_warn "Could not give Java apps the variable they need on Wayland"
+    [[ "${INIR_JAVA_ENV_REPAIRED:-0}" -gt 0 ]] && tui_success "Java apps draw their windows (_JAVA_AWT_WM_NONREPARENTING added)"
 
     if [[ "$include_repo_integration" == "true" ]]; then
         if repair_legacy_niri_shell_startup; then
@@ -849,10 +852,12 @@ show_status_environment() {
 
     # Distro
     local distro="unknown"
-    if [[ -r /etc/os-release ]]; then
-        # shellcheck disable=SC1091
+    local os_release=/etc/os-release
+    [[ -s "$os_release" ]] || os_release=/usr/lib/os-release
+    if [[ -r "$os_release" ]]; then
+        # shellcheck disable=SC1090
         local pretty
-        pretty=$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-${NAME:-unknown}}")
+        pretty=$(. "$os_release" && printf '%s' "${PRETTY_NAME:-${NAME:-unknown}}")
         [[ -n "$pretty" ]] && distro="$pretty"
     fi
     tui_table_row "Distro" "$distro" 22 42
@@ -927,6 +932,10 @@ show_status_environment() {
             fi
         done
         [[ -n "$qs_pkg" ]] && tui_table_row "QS Package" "$qs_pkg" 22 42
+    elif command -v moss >/dev/null 2>&1; then
+        local qs_moss
+        qs_moss="$(moss pkg list -i 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk '$1 == "quickshell" {print $2; exit}')"
+        [[ -n "$qs_moss" ]] && tui_table_row "QS Package" "quickshell ${qs_moss} (moss)" 22 42
     elif command -v xbps-query >/dev/null 2>&1 \
             && xbps-query -p pkgver quickshell >/dev/null 2>&1; then
         local qs_pkgver qs_repo
@@ -1143,8 +1152,10 @@ show_info() {
     # System detection
     local distro_name="Unknown"
     local distro_id="unknown"
-    if [[ -f /etc/os-release ]]; then
-        source /etc/os-release
+    local os_release=/etc/os-release
+    [[ -s "$os_release" ]] || os_release=/usr/lib/os-release
+    if [[ -f "$os_release" ]]; then
+        source "$os_release"
         distro_name="${PRETTY_NAME:-$NAME}"
         distro_id="${ID}"
     fi
@@ -1335,7 +1346,7 @@ run_config() {
     local action
     action=$(tui_choose_rich "Configuration" \
         "${ICON_ARROW}|Edit in Editor|Open config.json in your editor" \
-        "${ICON_DOT}|Panel Family|Switch between Material ii, Waffle and iRiS" \
+        "${ICON_DOT}|Panel Family|Switch between Material ii, Waffle, iRiS and NiHiL" \
         "${ICON_DOT}|Open Config Dir|Open the config directory" \
         "${ICON_DOT}|Reset to Defaults|Restore default configuration" \
         "${ICON_CIRCLE}|Back|Return to main menu")
@@ -1350,7 +1361,7 @@ run_config() {
         "Panel Family")
             echo ""
             local new_family
-            new_family=$(tui_choose "Select panel family:" "ii" "waffle" "iris")
+            new_family=$(tui_choose "Select panel family:" "ii" "waffle" "iris" "nihil")
             if [[ -n "$new_family" && "$new_family" != "$panel_family" ]]; then
                 # A running shell owns the config in memory and would overwrite a direct write: ask it.
                 if bash "${REPO_ROOT}/scripts/inir" panelFamily set "$new_family" &>/dev/null; then
@@ -1541,6 +1552,7 @@ run_extras() {
 
     local action
     local -a extra_choices=(
+        "${ICON_DOT}|Install/configure iNiR Files|Native QML + Rust file manager (~2.5 MiB, auto-updated by inir update)"
         "${ICON_DOT}|Install iNiR-Walls|Download optional wallpaper pack and copy image files"
         "${ICON_DOT}|Install ii-pixel-sddm|Install/apply iNiR SDDM login theme"
         "${ICON_DOT}|Install YAMIS icons|Install/update yet-another-monochrome-icon-set (GPL-3, ~23 MiB)"
@@ -1556,6 +1568,10 @@ run_extras() {
     action=$(tui_choose_rich "Extras" "${extra_choices[@]}")
 
     case "$action" in
+        "Install/configure iNiR Files")
+            echo ""
+            extras_install_inir_files
+            ;;
         "Install iNiR-Walls")
             echo ""
             extras_install_inir_walls
@@ -1618,7 +1634,7 @@ run_backup() {
         snapshot_id=$(create_snapshot "manual" "Manual backup via setup TUI" "$current_commit")
 
         if [[ -n "$snapshot_id" ]]; then
-            tui_alert "success" "Snapshot created" "ID: $snapshot_id\nVersion: $current_ver ($current_commit)\nRestore with: ./setup rollback"
+            tui_alert "success" "Snapshot created" "ID: $snapshot_id\nVersion: $current_ver ($current_commit)\nRestore with: inir rollback"
         else
             tui_error "Failed to create snapshot; see why with: ./setup doctor"
         fi
@@ -1716,7 +1732,7 @@ show_install_completion() {
     tui_section_start "After that"
     tui_list_item "Super+/ lists every shortcut, Super+, opens Settings"
     tui_list_item "Something off? inir doctor, then inir logs"
-    tui_list_item "Regret it? ./setup rollback"
+    tui_list_item "Regret it? inir rollback"
     tui_section_end
 
     if [[ "${IS_UPDATE}" != "true" || ${#INIR_REBOOT_REASONS[@]} -gt 0 ]]; then
@@ -1737,7 +1753,7 @@ show_update_completion() {
     tui_section_start "If something looks off"
     tui_list_item "Verify the result: inir status"
     tui_list_item "Run diagnostics: inir doctor"
-    tui_list_item "Undo this update: ./setup rollback"
+    tui_list_item "Undo this update: inir rollback"
     tui_section_end
 }
 
@@ -1824,7 +1840,13 @@ run_install() {
         tui_task_finalize
         tui_step 3 3 "Installing config files" "User configs, backups, wallpaper defaults, and generated theme inputs."
         inir_event stage files
-        source ./sdata/subcmd-install/3.files.sh
+        # A step that stops here (no families from the hub, a sync that failed) left the Niri config, the service and
+        # the theme undone: reported as installed, the person met Niri's own binds and an unthemed desktop (11-17).
+        if ! source ./sdata/subcmd-install/3.files.sh; then
+            tui_task_fail 2 "stopped"
+            tui_error "Installing the config files stopped; fix what it printed above and run ./setup install again"
+            return 1
+        fi
         echo ""
         tui_task_init \
             "Install dependencies" \
@@ -2490,8 +2512,8 @@ run_update() {
         tracked_branch="$(get_update_tracking_branch 2>/dev/null || echo "main")"
         if [[ "$current_branch" == "HEAD" ]]; then
             tui_warn "Detached HEAD checkout. Updates will track origin/${tracked_branch}."
-        elif [[ "$current_branch" != "main" && "$current_branch" != "master" && "$current_branch" != "unknown" ]]; then
-            tui_warn "On branch '$current_branch' (non-release). Updates will track this branch."
+        elif [[ "$current_branch" != "main" && "$current_branch" != "master" && "$current_branch" != "prerelease" && "$current_branch" != "unknown" ]]; then
+            tui_warn "On branch '$current_branch', neither stable (main) nor prerelease. Updates will track this branch."
         else
             tui_info "Branch: $tracked_branch"
         fi
@@ -2584,6 +2606,7 @@ run_update() {
             tui_info "The base comes with your package (${update_hint:-your package manager}); checking the hub"
             _update_hub_plugins || true
             _write_update_status "success"
+            _update_engines || true
             tui_success "iNiR is up to date with your package"
             return 0
         fi
@@ -2756,7 +2779,11 @@ run_update() {
             # a past update whose packages failed is finished here, not only by doctor
             _update_dependencies
             # The binary has its own releases: an up-to-date shell still gets a newer one.
-            install_inir_cli_binary || tui_warn "Could not fetch the inir binary; the Hub needs it (inir update tries again)"
+            if ! require_inir_cli_binary; then
+                _report_update_failure 25 "Could not get the inir command iNiR runs on$(_net_cause github.com). inir update tries again"
+                tui_error "Could not get the inir command iNiR runs on (the reason is just above). Run inir update again once it is solved"
+                return 25
+            fi
             _update_hub_plugins || true
             # last: each step above reports progress, and a progress marker left behind reads as an update in flight
             # to the shell, which kept showing the update card (11-04)
@@ -2772,11 +2799,16 @@ run_update() {
 
     # The base carries no family (sdata/lib/hub-plugins.sh): the binary and every plugin this person has are in
     # hand before anything is synced, or nothing changes.
-    local hub_plugins=() hub_runtime="${XDG_CONFIG_HOME}/quickshell/inir" needed cli_fetched=false
+    local hub_plugins=() hub_runtime="${XDG_CONFIG_HOME}/quickshell/inir" needed
     [[ ! -f "$hub_runtime/shell.qml" && -f "${XDG_CONFIG_HOME}/quickshell/ii/shell.qml" ]] && hub_runtime="${XDG_CONFIG_HOME}/quickshell/ii"
+    # the shell runs the binary (docs/adr/0007): without one that runs, nothing changes
+    if ! require_inir_cli_binary; then
+        _report_update_failure 25 "Could not get the inir command iNiR runs on, so nothing changed$(_net_cause github.com). inir update tries again"
+        tui_error "Could not get the inir command iNiR runs on (the reason is just above), so nothing changed. Run inir update again once it is solved"
+        return 25
+    fi
     if [[ "$(realpath "$REPO_ROOT")" != "$(realpath "$hub_runtime" 2>/dev/null)" ]]; then
         tui_info "Fetching your families from the hub..."
-        install_inir_cli_binary && cli_fetched=true
         # shellcheck disable=SC2086
         if ! needed="$(hub_plugins_needed "$hub_runtime" "$REPO_ROOT")" || ! hub_fetch_plugins "$(get_repo_version)" $needed; then
             local cause
@@ -2925,6 +2957,11 @@ run_update() {
         restore_update_snapshot >/dev/null || tui_warn "Run './setup rollback' to go back to the previous version"
         return 25
     fi
+    if ((${#hub_plugins[@]})); then
+        local dropped
+        dropped="$(hub_drop_unasked "$II_TARGET" | paste -sd ',' | sed 's/,/, /g')"
+        [[ -z "$dropped" ]] || tui_info "Removed what an earlier update installed without asking: ${dropped}. The Hub brings any of them back"
+    fi
 
     # Fix runtime command permissions without turning test modules into executables.
     find "$II_TARGET/scripts" \( -name "*.sh" -o -name "*.fish" -o \( -name "*.py" ! -name "test-*.py" \) \) -exec chmod +x {} \; 2>/dev/null || true
@@ -3001,7 +3038,6 @@ run_update() {
     repair_update_owned_state false
 
     _step_phase_header 4 "Finalizing"
-    $cli_fetched || install_inir_cli_binary || tui_warn "Could not fetch the inir binary; the Hub needs it (inir update tries again)"
     if has_usable_systemd_user_manager; then
         if inir_user_service_is_masked; then
             tui_warn "User inir.service is masked; leaving it unchanged (restore with: inir service install && inir service enable)"
@@ -3269,7 +3305,7 @@ case "$COMMAND" in
         detect_distro
         case "$OS_GROUP_ID" in
             ubuntu|debian) _family=debian ;;
-            arch|fedora|void) _family="$OS_GROUP_ID" ;;
+            arch|fedora|void|aerynos) _family="$OS_GROUP_ID" ;;
             *) _family="" ;;
         esac
         _providers="./sdata/dist-${_family}/providers.sh"

@@ -105,6 +105,12 @@ Singleton {
             .map(item => root._clone(item))
     }
 
+    // Config paths the active family's layout part moves (e.g. "material.bar"): the edit session snapshots these
+    // subtrees to give Undo and Revert.
+    function editKeys(): var {
+        return Array.from(root._family?.editKeys ?? [])
+    }
+
     function panelEnabled(identifier: string): bool {
         return (Config.options?.enabledPanels ?? []).includes(identifier)
     }
@@ -164,26 +170,14 @@ Singleton {
 
     function desktopWorkArea(outputName: string, screenWidth: real,
             screenHeight: real): var {
-        const panelInsets = root.desktopInsets(outputName)
-        // Free placement reaches the screen's edge, or where a family's frame lets widgets rest (iRiS: a breath inside
-        // its band). The shell's own bodies are kept clear by arranging (DesktopArrange.bodies), not by bands.
-        const band = root._family?.frameBand ? root._family.frameBand() : 0
-        const area = root._workAreaFromInsets({
-            left: band,
-            top: band,
-            right: band,
-            bottom: band,
-            barEdge: panelInsets.barEdge ?? "",
-            dockEdge: panelInsets.dockEdge ?? ""
-        }, screenWidth, screenHeight, 0)
-        // A frame that cuts its corners: [tl, tr, br, bl], the least sum of a widget's two gaps there (ArrangeMath).
-        area.corners = root._family?.frameCorners ? root._family.frameCorners() : null
+        const lock = String(outputName ?? "").startsWith("lock:")
+        const band = lock ? 0 : (root._family?.frameBand?.() ?? 0)
+        const area = root._workAreaFromInsets({}, screenWidth, screenHeight, band)
+        area.corners = lock ? null : (root._family?.frameCorners?.() ?? null)
         return area
     }
 
-    // Zone placement is intentionally panel-aware while free placement spans
-    // the full desktop. This keeps deliberate edge placement possible without
-    // letting automatic zone snaps disappear underneath a movable bar or dock.
+    // Automatic zone snaps additionally leave a gap around the panel bands.
     function desktopZoneWorkArea(outputName: string, screenWidth: real,
             screenHeight: real): var {
         return root._workAreaFromInsets(root.desktopInsets(outputName),

@@ -47,7 +47,10 @@ const moves = [
     ["material.bar.resources.cpuWarningThreshold", "resources.cpuWarningThreshold"],
     ["material.bar.resources.gpuWarningThreshold", "resources.gpuWarningThreshold"],
     ["material.bar.workspaces.invertScroll", "interactions.scrolling.invertWorkspaces"],
-    ["material.sidebar.cornerOpen", "cornerOpen"]
+    ["material.sidebar.cornerOpen", "cornerOpen"],
+    // Intensity moves every colour, not the widgets' alone, so it lives with the accent.
+    ["iris.widgets.vibrance", "iris.appearance.intensity"],
+    ["iris.wallpaper.pinned", "wallpaperSelector.pinnedFolders"],
 ];
 
 // [from, [to...]]: a look two families shared becomes one value each, both starting from the shared one.
@@ -78,7 +81,8 @@ const departures = [
     ["ytmusic.recentSearches", "ytmusic.json"],
     ["ytmusic.profile", "ytmusic.json"],
     ["ytmusic.resume", "ytmusic.json"],
-    ["ytmusic.cache", ""]
+    ["ytmusic.cache", ""],
+    ["iris.bar.rise", ""]
 ];
 function departing(obj) {
     const out = [];
@@ -127,6 +131,8 @@ function _place(obj, path, value) {
     const existing = _get(obj, path);
     if (existing === undefined) _set(obj, path, value);
     else if (_isObject(existing) && _isObject(value)) _merge(existing, value);
+    else if (Array.isArray(existing) && Array.isArray(value))
+        _set(obj, path, existing.concat(value.filter(item => !existing.some(have => JSON.stringify(have) === JSON.stringify(item)))));
 }
 
 function _remove(obj, path) {
@@ -292,20 +298,32 @@ function _factoryLook(obj) {
     return true;
 }
 
-// Material's factory values that moved, on iRiS's terms above: the old factory value alone changes, once.
-const materialFactoryLook = 1;
-const materialFactoryValues = [
-    // The left sidebar's widgets sat 8 px apart and read cramped (his 11-12).
-    [1, "material.sidebar.widgets.spacing", 8, 24],
-];
-function _materialFactoryLook(obj) {
-    if (!_isObject(_get(obj, "material"))) return false;
-    const at = Number(_get(obj, "material.factoryLook") ?? 0);
-    if (at >= materialFactoryLook) return false;
-    for (const [since, path, before, after] of materialFactoryValues)
-        if (since > at && _get(obj, path) === before) _set(obj, path, after);
-    _set(obj, "material.factoryLook", materialFactoryLook);
-    return true;
+// Material's and NiHiL's factory values that moved, on iRiS's terms above: the old factory value alone changes, once.
+// Each slot's schema declares its `factoryLook` at the last step, so a fresh file never takes one.
+const slotFactoryValues = {
+    "material": [
+        // The left sidebar's widgets sat 8 px apart and read cramped (his 11-12).
+        [1, "material.sidebar.widgets.spacing", 8, 24],
+    ],
+    "nihil": [
+        // The wheel over an app in the dock or the dash walks through its windows (his 12-03); it switched workspaces.
+        [1, "nihil.dash.scroll", "workspace", "cycleWindowsAll"],
+    ],
+};
+function _slotFactoryLook(obj) {
+    let changed = false;
+    for (const slot in slotFactoryValues) {
+        if (!_isObject(_get(obj, slot))) continue;
+        const steps = slotFactoryValues[slot];
+        const last = steps.reduce((most, step) => Math.max(most, step[0]), 0);
+        const at = Number(_get(obj, slot + ".factoryLook") ?? 0);
+        if (at >= last) continue;
+        for (const [since, path, before, after] of steps)
+            if (since > at && _get(obj, path) === before) _set(obj, path, after);
+        _set(obj, slot + ".factoryLook", last);
+        changed = true;
+    }
+    return changed;
 }
 
 // The person's place has one switch, weather.hideLocation. The weather widget kept a second one that hid the city in
@@ -370,6 +388,16 @@ function _withdrawn(obj) {
     return changed;
 }
 
+// "Dodge windows" (dock shown on an empty workspace under Hover) was what "Show on desktop" already does: it turns
+// that switch on and goes.
+function _dodgeWindows(obj) {
+    const dock = _get(obj, "material.dock");
+    if (!_isObject(dock) || !("dodgeWindows" in dock)) return false;
+    if (dock.dodgeWindows === true) dock.showOnDesktop = true;
+    delete dock.dodgeWindows;
+    return true;
+}
+
 // A list some writes stored as {"0": ..., "1": ...} (a QML sequence kept as it came) becomes a list again where the
 // schema holds one, in index order, so the person's choice loads instead of the default. `isList(path)` asks the
 // schema; Config runs this once every schema, plugins' included, is in place.
@@ -391,15 +419,105 @@ function listsBack(obj, isList, prefix) {
     return changed;
 }
 
+// Widget colour said more than it did: the solve took 78 % of Dark's and Ink's value and 68 % of Light's. The key
+// now holds what the widgets wear (widgetColour), so the person's widgets keep the colour they had.
+function _honestWidgets(obj) {
+    let changed = false;
+    for (const [mode, scale] of [["dark", 0.78], ["ink", 0.78], ["light", 0.68]]) {
+        const tune = _get(obj, "iris.appearance.tune." + mode);
+        if (!_isObject(tune) || tune.widgets === undefined) continue;
+        const value = Number(tune.widgets);
+        if (tune.widgetColour === undefined && Number.isFinite(value))
+            tune.widgetColour = Math.max(40, Math.min(160, Math.round(value * scale / 5) * 5));
+        delete tune.widgets;
+        changed = true;
+    }
+    return changed;
+}
+
+// The system sound theme (pack "classic", per-event names such as "message-new-instant") left the shell: every sound
+// is one of ours. Step 1 moves a file off it once, onto Aurora, so a pack of yours chosen later for an event stays.
+const soundSteps = 1;
+function _ownSounds(obj) {
+    if (!_isObject(obj.sounds)) obj.sounds = {};
+    const sounds = obj.sounds;
+    if (Number(sounds.steps ?? 0) >= soundSteps) return false;
+    if (sounds.pack === undefined || sounds.pack === "classic") sounds.pack = "auto";
+    if (_isObject(sounds.events))
+        for (const [event, value] of Object.entries(sounds.events))
+            if (typeof value === "string" && value !== "" && !value.startsWith("/") && !value.startsWith("file://"))
+                sounds.events[event] = "";
+    delete sounds.theme;
+    sounds.steps = soundSteps;
+    return true;
+}
+
+// Panels the factory list was missing (each family's own list has them), on iRiS's terms above: each step adds its
+// panel once, so a panel the person takes out later stays out. knownPanels cannot tell: it already holds them.
+const factoryPanels = 1;
+const factoryPanelSteps = [
+    // The welcome screen: turned on, it never showed until the family was switched.
+    [1, "iiBootGreeting"],
+];
+function _factoryPanels(obj) {
+    const panels = obj.enabledPanels;
+    const at = Number(obj.factoryPanels ?? 0);
+    if (!Array.isArray(panels) || at >= factoryPanels) return false;
+    for (const [since, panel] of factoryPanelSteps)
+        if (since > at && !panels.includes(panel)) panels.push(panel);
+    obj.factoryPanels = factoryPanels;
+    return true;
+}
+
+// A family's desktop became its own: which widgets are out left the shared record for each family's layout, and a
+// layout the family never arranged itself is cleared of overlaps the first time it shows. Step 1 carries the per-screen
+// switches into the layouts already there and keeps the active family's desktop as it stands.
+const familyDesktops = 1;
+const layoutKeys = ["x", "y", "placementStrategy", "sizeClass", "widgetScale", "freeWidth", "freeHeight", "locked", "enable"];
+function _familyDesktops(obj) {
+    const widgets = _get(obj, "background.widgets");
+    if (!_isObject(widgets) || Number(widgets.familyDesktops ?? 0) >= familyDesktops) return false;
+    widgets.familyDesktops = familyDesktops;
+    const active = String(obj.panelFamily ?? "ii");
+    for (const record of Array.isArray(widgets.outputOverrides) ? widgets.outputOverrides : []) {
+        if (!_isObject(record) || !_isObject(record.widgets) || String(record.output ?? "").startsWith("lock:")) continue;
+        const seed = { widgets: {} };
+        for (const key of ["layouts", "width", "height", "layoutVersion"])
+            if (record[key] !== undefined) seed[key] = record[key];
+        for (const [widget, values] of Object.entries(record.widgets)) {
+            if (!_isObject(values)) continue;
+            const kept = {};
+            for (const key of layoutKeys) if (values[key] !== undefined) kept[key] = values[key];
+            if (Object.keys(kept).length) seed.widgets[widget] = kept;
+        }
+        const layouts = _isObject(record.familyLayouts) ? record.familyLayouts : {};
+        for (const layout of Object.values(layouts)) {
+            if (!_isObject(layout)) continue;
+            if (!_isObject(layout.widgets)) layout.widgets = {};
+            for (const [widget, kept] of Object.entries(seed.widgets))
+                if (kept.enable !== undefined)
+                    layout.widgets[widget] = Object.assign({ enable: kept.enable }, layout.widgets[widget]);
+        }
+        if (!_isObject(layouts[active])) layouts[active] = JSON.parse(JSON.stringify(seed));
+        layouts[active].arranged = true;
+        record.familyLayouts = layouts;
+    }
+    return true;
+}
+
 function migrate(obj) {
     if (!_isObject(obj)) return false;
     const fromV2 = Number(_get(obj, "iris.appearance.factoryLook") ?? 0) < 1;
     let changed = _factoryLook(obj);
-    changed = _materialFactoryLook(obj) || changed;
+    changed = _slotFactoryLook(obj) || changed;
     changed = _widgetSizes(obj, fromV2) || changed;
     changed = _onePlace(obj) || changed;
     changed = _withdrawn(obj) || changed;
     changed = _customToBase(obj) || changed;
+    changed = _honestWidgets(obj) || changed;
+    changed = _ownSounds(obj) || changed;
+    changed = _factoryPanels(obj) || changed;
+    changed = _familyDesktops(obj) || changed;
     for (const [from, to] of moves) {
         const value = _get(obj, from);
         if (value === undefined) continue;
@@ -415,5 +533,6 @@ function migrate(obj) {
         _remove(obj, from);
         changed = true;
     }
+    changed = _dodgeWindows(obj) || changed;
     return changed;
 }

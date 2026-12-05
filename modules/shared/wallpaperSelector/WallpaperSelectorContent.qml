@@ -53,8 +53,6 @@ MouseArea {
             } else if (CompositorService.isNiri) {
                 // Last resort: capture focused monitor (may be stale if overlay already took focus)
                 _capturedMonitor = NiriService.currentOutput ?? ""
-            } else if (CompositorService.isHyprland) {
-                _capturedMonitor = Hyprland.focusedMonitor?.name ?? ""
             }
         }
         Qt.callLater(() => {
@@ -527,8 +525,8 @@ MouseArea {
                         property int currentIndex: 0
 
                         anchors.fill: parent
-                        cellWidth: width / root.columns
-                        cellHeight: cellWidth / root.previewCellAspectRatio
+                        cellWidth: Math.floor(width / root.columns)
+                        cellHeight: Math.floor(cellWidth / root.previewCellAspectRatio)
                         interactive: true
                         clip: true
                         keyNavigationWraps: true

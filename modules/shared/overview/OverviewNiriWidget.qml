@@ -564,6 +564,7 @@ Item {
 
     Rectangle {
         id: overviewBackground
+        readonly property bool liquid: Appearance.liquidEverywhere
         property real padding: root.orbitMode ? 16 : 10
         anchors.fill: parent
         anchors.margins: Appearance.sizes.elevationMargin
@@ -583,6 +584,16 @@ Item {
             : Appearance.inirEverywhere ? Appearance.inir.colBorder
             : Appearance.auroraEverywhere ? ColorUtils.transparentize(Appearance.colors.colOutlineVariant, 0.72)
             : ColorUtils.transparentize(Appearance.colors.colOutlineVariant, 0.68)
+
+        Loader {
+            anchors.fill: parent
+            active: overviewBackground.liquid && overviewBackground.visible
+            sourceComponent: LiquidGlass {
+                radius: overviewBackground.radius
+                compositorBacked: true
+                tintOpacity: 0
+            }
+        }
 
         Column {
             id: workspaceColumnLayout
@@ -1202,6 +1213,7 @@ Item {
                             windowId: windowItem.windowId || -1
                             active: GlobalStates.overviewOpen && parent.showPreviews
                             fillMode: windowPreview.fillMode
+                            radius: windowItem.windowRadius
                         }
 
                         Rectangle {

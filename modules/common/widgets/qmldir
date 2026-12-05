@@ -23,6 +23,7 @@ FadeLoader 1.0 FadeLoader.qml
 Favicon 1.0 Favicon.qml
 FloatingActionButton 1.0 FloatingActionButton.qml
 FocusedScrollMouseArea 1.0 FocusedScrollMouseArea.qml
+LiquidGlass 1.0 LiquidGlass.qml
 GlassBackground 1.0 GlassBackground.qml
 Graph 1.0 Graph.qml
 GroupButton 1.0 GroupButton.qml
@@ -61,6 +62,7 @@ NotificationItem 1.0 NotificationItem.qml
 OrganicAudioBlob 1.0 OrganicAudioBlob.qml
 NotificationListView 1.0 NotificationListView.qml
 PagePlaceholder 1.0 PagePlaceholder.qml
+PaletteFade 1.0 PaletteFade.qml
 PanelSurface 1.0 PanelSurface.qml
 EditorialRule 1.0 EditorialRule.qml
 EditorialPaperStack 1.0 EditorialPaperStack.qml
@@ -123,6 +125,7 @@ WindowDialogButtonRow 1.0 WindowDialogButtonRow.qml
 WindowDialogParagraph 1.0 WindowDialogParagraph.qml
 WindowDialog 1.0 WindowDialog.qml
 WindowDialogTitle 1.0 WindowDialogTitle.qml
+WindowRuleSketch 1.0 WindowRuleSketch.qml
 GlyphArt 1.0 GlyphArt.qml
 GlyphAtlas 1.0 GlyphAtlas.qml
 GlyphLookGrid 1.0 GlyphLookGrid.qml
@@ -145,12 +148,15 @@ OrganicAudioMotion 1.0 OrganicAudioMotion.qml
 OrganicScreenEdge 1.0 OrganicScreenEdge.qml
 singleton OrganicIdleClock 1.0 OrganicIdleClock.qml
 NotificationStatusButton 1.0 NotificationStatusButton.qml
+SettingDefault 1.0 SettingDefault.qml
+SettingResetMark 1.0 SettingResetMark.qml
 SettingsNativeDialogGuard 1.0 SettingsNativeDialogGuard.qml
 LiveWindowCapture 1.0 LiveWindowCapture.qml
 LiveWindowCaptureView 1.0 LiveWindowCaptureView.qml
 LiveWindowCrop 1.0 LiveWindowCrop.qml
 WheelIntent 1.0 WheelIntent.qml
 LiveWindowCropView 1.0 LiveWindowCropView.qml
+LiveWindowViewer 1.0 LiveWindowViewer.qml
 TextCursor 1.0 TextCursor.qml
 OptionalMaterialSymbol 1.0 OptionalMaterialSymbol.qml
 FilePickerDialog 1.0 FilePickerDialog.qml
@@ -160,3 +166,6 @@ SheetButton 1.0 SheetButton.qml
 ColorPickerDialog 1.0 ColorPickerDialog.qml
 ColorPickerSheet 1.0 ColorPickerSheet.qml
 ScreenColorPicker 1.0 ScreenColorPicker.qml
+SurfaceBlurRegion 1.0 SurfaceBlurRegion.qml
+SurfaceBlurRegions 1.0 SurfaceBlurRegions.qml
+CornerBlurRegion 1.0 CornerBlurRegion.qml

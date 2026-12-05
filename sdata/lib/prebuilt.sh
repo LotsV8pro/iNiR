@@ -180,6 +180,7 @@ prebuilt_activate() {
             [[ "$old" == "$ver" || "$old" == "$prev" || "$old" == current ]] || rm -rf "${home:?}/$dest/$old"
         done
         [[ "$dest" == accel ]] && prebuilt_accel_hooks
+        [[ "$dest" == files ]] && prebuilt_files_hooks
     done < <(prebuilt_parts)
     return 0
 }
@@ -223,6 +224,51 @@ prebuilt_accel_hooks_ok() {
     for go in "${_PREBUILT_GO[@]/#/user/generated/bin/}"; do
         [[ "$(readlink "$state/$go")" != */accel/current/inir-accel ]] || return 1
     done
+}
+
+# prebuilt_files_hooks: links ~/.local/bin/inir-files and installs the .desktop entry without overriding a local
+# developer checkout symlink or changing the person's default file manager (Settings -> Default file manager does that).
+prebuilt_files_hooks() {
+    local base bin link apps desktop dbus f
+    base="$(_prebuilt_home)/files/current"
+    bin="$base/bin/inir-files"
+    link="$HOME/.local/bin/inir-files"
+    apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    desktop="$apps/inir-files.desktop"
+    dbus="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services"
+    if [[ ! -x "$bin" ]]; then
+        [[ -L "$link" && "$(readlink "$link")" == */files/current/bin/inir-files ]] && rm -f "$link"
+        [[ -f "$desktop" ]] && rm -f "$desktop"
+        # org.freedesktop.FileManager1.service is the name iNiR Files writes; the other one, releases up to 0.2.0.
+        for f in "$dbus/org.freedesktop.FileManager1.service" "$dbus/inir-files.FileManager1.service"; do
+            [[ -f "$f" ]] && grep -q '^Exec=.*inir-files' "$f" && rm -f "$f"
+        done
+        return 0
+    fi
+    mkdir -p "$HOME/.local/bin" "$apps"
+    if [[ ! -e "$link" && ! -L "$link" ]] || [[ -L "$link" && "$(readlink "$link")" == */files/current/bin/inir-files ]]; then
+        ln -sfn "$bin" "$link"
+    fi
+    [[ -f "$base/share/applications/inir-files.desktop" ]] &&
+        install -Dm644 "$base/share/applications/inir-files.desktop" "$desktop"
+    prebuilt_files_legacy_service
+    return 0
+}
+
+# prebuilt_files_legacy_service: D-Bus looks a session service up by its file name, so the file releases up to 0.2.0
+# wrote (inir-files.FileManager1.service) takes the bus name, org.freedesktop.FileManager1.service; a person's own
+# file of that name stays
+prebuilt_files_legacy_service() {
+    local dbus legacy named
+    dbus="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services"
+    legacy="$dbus/inir-files.FileManager1.service"
+    named="$dbus/org.freedesktop.FileManager1.service"
+    [[ -f "$legacy" ]] && grep -q '^Exec=.*inir-files' "$legacy" || return 0
+    if [[ -e "$named" ]]; then
+        rm -f "$legacy"
+    else
+        mv -f "$legacy" "$named"
+    fi
 }
 
 # prebuilt_runtime_off: the shell back on Quickshell when qs-rs did not load (the launcher takes runtime/current
@@ -289,9 +335,9 @@ shell_qs_own_qt() {
 # prebuilt_links / prebuilt_restore_links FILE: the current links, saved with a snapshot and put back with it
 prebuilt_links() {
     local dest
-    for dest in runtime accel; do
+    while read -r dest; do
         printf '%s %s\n' "$dest" "$(readlink "$(_prebuilt_home)/$dest/current" 2>/dev/null)"
-    done
+    done < <(jq -r '[.parts[].dest] | unique[]' "$(_prebuilt_pins)")
 }
 prebuilt_restore_links() {
     local dest target home
@@ -305,4 +351,5 @@ prebuilt_restore_links() {
         fi
     done <"$1"
     prebuilt_accel_hooks
+    prebuilt_files_hooks
 }

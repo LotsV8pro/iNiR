@@ -19,6 +19,24 @@ Singleton {
     readonly property bool card: Config.options?.background?.widgets?.editCard ?? true
     readonly property real gap: 22
 
+    function progressFor(output: string): real {
+        return root.stages[output]?.progress ?? 0
+    }
+
+    // Room a family keeps beside the card (an inspector at its side): the card moves over and, when it must, shrinks.
+    property var asides: ({})
+    function setAside(output: string, left: real, right: real): void {
+        const now = root.asides[output]
+        if ((now?.left ?? 0) === left && (now?.right ?? 0) === right)
+            return
+        const next = Object.assign({}, root.asides)
+        if (left <= 0 && right <= 0)
+            delete next[output]
+        else
+            next[output] = { left: Math.max(0, left), right: Math.max(0, right) }
+        root.asides = next
+    }
+
     function setStage(output: string, progress: real, top: real, bottom: real): void {
         const now = root.stages[output]
         if (now && now.progress === progress && now.top === top && now.bottom === bottom)
@@ -31,6 +49,25 @@ Singleton {
         root.stages = next
     }
 
+    // Outputs whose desktop is still making what the card needs after arranging was asked (the family's stage, the
+    // stills, its picture; the desktop writes it, never longer than 600 ms). A family starts its zoom once its output
+    // is prepared, so the first frame of the motion is drawn with everything in it. A family's own part on that output
+    // (its glass) holds it under `<output>/<what>`.
+    property var preparing: ({})
+    function setPreparing(output: string, on: bool): void {
+        if (Boolean(root.preparing[output]) === on)
+            return
+        const next = Object.assign({}, root.preparing)
+        if (on) next[output] = true
+        else delete next[output]
+        root.preparing = next
+    }
+    function prepared(output: string): bool {
+        for (const key in root.preparing)
+            if (key === output || key.startsWith(output + "/")) return false
+        return true
+    }
+
     // Where the desktop of a w x h output sits right now: offset and scale about its top-left corner. The card keeps
     // the screen's proportions and is the biggest copy that fits between the reserves.
     function cardFor(output: string, w: real, h: real): var {
@@ -39,11 +76,13 @@ Singleton {
             return { x: 0, y: 0, s: 1, p: 0, rest: 1 }
         const top = stage.top + root.gap
         const bottom = h - stage.bottom - root.gap
-        const fit = Math.max(0.2, Math.min((w - 4 * root.gap) / w, (bottom - top) / h))
+        const left = root.asides[output]?.left ?? 0
+        const right = root.asides[output]?.right ?? 0
+        const fit = Math.max(0.2, Math.min((w - left - right - 4 * root.gap) / w, (bottom - top) / h))
         // At rest the card is whole pixels from its corner to its size, so its picture lands texel on pixel.
         const s = Math.round(w * fit) / w
         const p = stage.progress
-        const x = Math.round((w - w * s) / 2)
+        const x = Math.round(left + (w - left - right - w * s) / 2)
         const y = Math.round(top + Math.max(0, (bottom - top - h * s) / 2))
         // `rest`: the scale it settles at, for what renders once at the size it will be shown.
         return { x: x * p, y: y * p, s: 1 + (s - 1) * p, p: p, rest: s }
@@ -110,11 +149,24 @@ Singleton {
     function forgetPicture(taker: var): void {
         root._pictureQueue = root._pictureQueue.filter(entry => entry !== taker)
     }
+    // A grab renders the widget again and writes a PNG on this thread: never while a stage still moves (opening,
+    // closing, a panel resizing the card), so the motion keeps every frame; the queue waits for it to come to rest.
+    property bool stageMoving: false
+    onStagesChanged: {
+        root.stageMoving = true
+        stageRest.restart()
+    }
+    Timer {
+        id: stageRest
+        interval: 160
+        onTriggered: root.stageMoving = false
+    }
     Timer {
         id: pictureBeat
         interval: 90
         repeat: true
         onTriggered: {
+            if (root.stageMoving) return
             const next = root._pictureQueue[0]
             root._pictureQueue = root._pictureQueue.slice(1)
             if (next) next.takePicture()
@@ -122,7 +174,36 @@ Singleton {
         }
     }
     property string look: "default"
+    // What a picture shows: the family's look and the language its words are in (a picture taken in English kept
+    // showing English on the shelf after the language changed).
+    readonly property string pictureKey: root.look + "-" + (Translation.loadedLanguageCode || "en_US")
     property var pictures: ({})
+    // Another look or language (a scheme or Design changed while arranging): the pictures of the old one go at once,
+    // and every widget takes its own again once it has redrawn (WidgetShelfMotion); before, the shelf kept the old
+    // look's plates.
+    onPictureKeyChanged: {
+        root.pictures = ({})
+        root._pictureQueue = []
+        pictureBeat.stop()
+    }
+    // The colours or the wallpaper the widgets wear changed: every picture is of the old ones. A wallpaper being tried
+    // on counts once it rests, so going through a row of them takes the pictures once.
+    signal repainted()
+    Connections {
+        target: MaterialThemeLoader
+        enabled: GlobalStates.widgetEditMode
+        function onRecoloured(): void { root.repainted() }
+    }
+    Connections {
+        target: Wallpapers
+        enabled: GlobalStates.widgetEditMode
+        function onShownWallpaperUrlChanged(): void { wallpaperRest.restart() }
+    }
+    Timer {
+        id: wallpaperRest
+        interval: 900
+        onTriggered: if (GlobalStates.widgetEditMode) root.repainted()
+    }
     readonly property string pictureDir: (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")) + "/inir/widget-pictures"
     // An empty url drops the live picture (its grab is gone); the shelf falls back to the one on disk.
     function setPicture(key: string, url: string, width: real, height: real): void {
@@ -132,7 +213,7 @@ Singleton {
         root.pictures = next
     }
     function savedPicture(key: string): string {
-        return root.pictureDir + "/" + key.replace(/[^A-Za-z0-9._-]/g, "_") + "-" + root.look + ".png"
+        return root.pictureDir + "/" + key.replace(/[^A-Za-z0-9._-]/g, "_") + "-" + root.pictureKey + ".png"
     }
 
     // ── Pulling a widget off the shelf ──

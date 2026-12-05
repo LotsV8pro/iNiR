@@ -2,7 +2,7 @@
 
 The Hub has widgets, colour themes, iRiS themes and web apps made by people who use iNiR. You install them with one click and remove them just as cleanly. The catalogue lives in [snowarch/inir-hub](https://github.com/snowarch/inir-hub), and anyone can add to it with a pull request.
 
-The three families come from the Hub too. Setup installs them and `inir update` keeps them current, so this page is
+The four families come from the Hub too. Setup installs them and `inir update` keeps them current, so this page is
 about the extras.
 
 ## Open the Hub
@@ -74,6 +74,10 @@ have it, its page says why and **Remove** takes it off. **Report** on any item's
 ## Sources
 
 The official catalogue is always read. To add another, use **Sources** at the bottom of the Hub page and paste the address of an `index.json`, or a folder that has one. If two sources list the same item, the first one wins.
+
+On iNiR's `main` the Hub is the published catalogue. A checkout on `prerelease` (`inir channel prerelease`) also reads the hub's `prerelease`, so
+`inir update` brings the newest families, Designs and widgets with the newest base. Going back to `main` takes the
+published ones again.
 
 The catalogue refreshes about every six hours. Offline, the Hub shows the last list it got.
 

@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.modules.common
+import qs.modules.common.functions
 import qs.services.deferred
 
 // The community hub (github.com/snowarch/inir-hub) as every family's Hub page sees it.
@@ -14,7 +15,9 @@ import qs.services.deferred
 Singleton {
     id: root
 
-    readonly property string launcher: Quickshell.shellPath("scripts/inir")
+    readonly property string launcher: Directories.inir
+    // The shell that asks is the one whose version decides what fits.
+    readonly property string _runtimeDir: Quickshell.shellDir
 
     property var items: []
     property var sources: []
@@ -152,6 +155,10 @@ Singleton {
             return item.installed && item.update && item.compatible ? "update" : Plugins.active === item.id ? "active" : "present"
         if (item.installed)
             return item.update && item.compatible ? "update" : "installed"
+        // The same holds for a Design or component the shell has under this id and kind, linked from a folder of
+        // one's own (`inir hub link`): it is that item, not a clash (11-16: Prism read "Name taken" on its own link).
+        if (item.conflict && Plugins.manifests[item.id]?.kind === item.kind)
+            return "installed"
         if (item.conflict)
             return "conflict"
         if (!item.compatible)
@@ -164,7 +171,7 @@ Singleton {
         return Boolean(item?.installed) || (item?.kind === "family" && Plugins.families.includes(item.id))
     }
     function useFamily(id: string): void {
-        Quickshell.execDetached([root.launcher, "panelFamily", "set", id])
+        ShellExec.ipc("panelFamily", "set", [id])
     }
     // The line under a card's name, for the family whose page shows it.
     function whereOf(item: var, family: string): string {
@@ -187,8 +194,13 @@ Singleton {
             return family === "iris" ? Translation.tr("Works in Material and Waffle") : Translation.tr("Colours the shell and your apps")
         if (item.kind === "iris-theme" || item.kind === "design")
             return family === "iris" ? Translation.tr("Redesigns iRiS") : Translation.tr("Works in iRiS")
-        if (item.kind === "component")
-            return Translation.tr("Works in Material, iRiS and Waffle")
+        if (item.kind === "component") {
+            // A component says the families it declares; none declared is all three.
+            const families = Array.from(item.families ?? [])
+            return families.length === 0 || families.length >= 3 ? Translation.tr("Works in Material, iRiS and Waffle")
+                : families.length === 1 && families[0] === "iris" ? Translation.tr("Works in iRiS")
+                : Translation.tr("For %1").arg(root.familyNames(item))
+        }
         if (item.kind === "webapp")
             return family === "material" ? Translation.tr("Opens in the left sidebar") : Translation.tr("Works in Material")
         if (family === "iris" && surfaces.includes("island"))
@@ -243,7 +255,10 @@ Singleton {
     }
     // What the person did with each item (hub.social in config.json) and what everyone else did: read from the relays
     // by `inir hub counts` when a page opens (the command keeps its last read five minutes), else the catalogue's
-    // daily counts. Their own act is added to the others', so it shows at once and is never counted twice.
+    // counts, the ones inir.space/hub shows. Every figure a page shows (who has it, votes, reactions) comes from here.
+    // The person's own act is added to the others' while they share it, so it shows at once and is never counted
+    // twice; with sharing off `inir hub social` publishes an empty state, so the next read and the next catalogue leave
+    // them out, and this adds nothing of theirs.
     readonly property var quickReactions: ["❤️", "🔥", "✨", "😂", "🤯", "👏"] // inir-cli hub.Reactions
     readonly property int maxReactions: 12 // inir-cli maxReactions
     // the picker's first row with no search: the quick set and two more, eight across
@@ -262,14 +277,19 @@ Singleton {
         return Math.max(0, Number(catalogue ?? 0) - (own ? 1 : 0))
     }
     function voteCount(item: var, vote: string): int {
-        const own = root.mine(item?.id).vote === vote
+        const own = root.sharing && root.mine(item?.id).vote === vote
         return root._others(item, vote, vote === "up" ? item?.votesUp : item?.votesDown, own) + (own ? 1 : 0)
     }
     function _othersReactions(item: var): var {
         return root.liveCounts ? (root.liveCounts[item?.id]?.reactions ?? {}) : (item?.reactions ?? {})
     }
+    // People who have it: the figure every family's lists and inir.space/hub lead with.
+    function installCount(item: var): int {
+        const own = root.sharing && Boolean(item?.installed)
+        return root._others(item, "installs", item?.installs, own) + (own ? 1 : 0)
+    }
     function reactionCount(item: var, emoji: string): int {
-        const own = Array.from(root.mine(item?.id).reactions ?? []).includes(emoji)
+        const own = root.sharing && Array.from(root.mine(item?.id).reactions ?? []).includes(emoji)
         const others = Number(root._othersReactions(item)[emoji] ?? 0)
         return (root.liveCounts ? others : Math.max(0, others - (own ? 1 : 0))) + (own ? 1 : 0)
     }
@@ -278,7 +298,7 @@ Singleton {
         const own = Array.from(root.mine(item?.id).reactions ?? [])
         const emojis = Object.keys(root._othersReactions(item)).concat(own.filter(e => !(e in root._othersReactions(item))))
         return emojis.map(emoji => ({ emoji: emoji, count: root.reactionCount(item, emoji), mine: own.includes(emoji) }))
-            .filter(r => r.count > 0)
+            .filter(r => r.count > 0 || r.mine)
             .sort((a, b) => b.count - a.count || (b.mine ? 1 : 0) - (a.mine ? 1 : 0))
     }
     function canReact(id: string): bool {
@@ -574,7 +594,7 @@ Singleton {
         id: statusProcess
         // The shell that asks is the one whose version decides what fits: without it the command looked only in
         // ~/.config/quickshell/inir, read 0.0.0 for a shell run from elsewhere and called every item too new.
-        environment: ({ INIR_RUNTIME_DIR: root.launcher.replace(/\/scripts\/inir$/, "") })
+        environment: ({ INIR_RUNTIME_DIR: root._runtimeDir })
         stdout: StdioCollector {
             id: statusOut
             onStreamFinished: {
@@ -630,7 +650,7 @@ Singleton {
     Process {
         id: actionProcess
         // It reads the catalogue again itself; no `hub changed` call back into this shell.
-        environment: ({ INIR_HUB_FROM_SHELL: "1", INIR_RUNTIME_DIR: root.launcher.replace(/\/scripts\/inir$/, "") })
+        environment: ({ INIR_HUB_FROM_SHELL: "1", INIR_RUNTIME_DIR: root._runtimeDir })
         stdout: StdioCollector {
             id: actionOut
             onStreamFinished: {

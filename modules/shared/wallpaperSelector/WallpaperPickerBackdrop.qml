@@ -23,17 +23,7 @@ Item {
     property Image _front: slotA
     property string _pendingUrl: ""
 
-    function _urlFor(path: string): string {
-        const p = FileUtils.trimFileProtocol(String(path ?? ""))
-        if (p.length === 0) return ""
-        if (!Images.isValidVideoByName(p)) return "file://" + p
-        const ff = Wallpapers.videoFirstFrames[p] ?? ""
-        if (!ff) {
-            Wallpapers.ensureVideoFirstFrame(p)
-            return ""
-        }
-        return ff.startsWith("file://") ? ff : "file://" + ff
-    }
+    function _urlFor(path: string): string { return Wallpapers.stillUrlFor(path) }
 
     function showNow(): void {
         const url = root._urlFor(root.path)
@@ -64,7 +54,7 @@ Item {
     Connections {
         target: Wallpapers
         function onVideoFirstFramesChanged() {
-            if (Images.isValidVideoByName(root.path)) settle.restart()
+            if (Wallpapers.needsStill(root.path)) settle.restart()
         }
     }
 

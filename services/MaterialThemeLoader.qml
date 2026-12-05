@@ -22,6 +22,8 @@ Singleton {
     id: root
     property string filePath: Directories.generatedMaterialThemePath
     property bool ready: false
+    signal aboutToApplyColors()
+    signal recoloured()
 
     // Set to true ONLY when a variant generation process exits successfully.
     // Consumed by the next applyColors call. Unlike the old _schemeVariantPending
@@ -164,17 +166,75 @@ Singleton {
             if (Appearance.m3colors[m3Key] !== undefined)
                 next[m3Key] = json[key]
         }
+        if (root.swapAccents)
+            root.swapAccentRoles(next)
         root.harmonize(next)
+        let anyChanged = false
         for (const key in next) {
             const now = Appearance.m3colors[key]
             const same = typeof now === "boolean" ? now === Boolean(next[key]) : Qt.colorEqual(now, next[key])
-            if (!same) Appearance.m3colors[key] = next[key]
+            if (!same) {
+                anyChanged = true
+                break
+            }
         }
-
         const dark = typeof json.darkmode === "boolean" ? json.darkmode
             : typeof json.darkmode === "string" ? json.darkmode === "true"
             : Appearance.m3colors.m3background.hslLightness < 0.5
+        if (Appearance.m3colors.darkmode !== dark)
+            anyChanged = true
+        // A surface may hold the new colours while it snapshots the old ones (PaletteFade). The first load never does.
+        if (anyChanged && root.ready && !root._pendingColors)
+            root.aboutToApplyColors()
+        if (root.ready && root._recolourHolds > 0) {
+            root._pendingColors = { next: next, dark: dark }
+            recolourFailsafe.restart()
+            return
+        }
+        root._commitColors(next, dark)
+    }
+
+    // Counted: the colours land when the last holder lets go (or the failsafe fires).
+    property int _recolourHolds: 0
+    property var _pendingColors: null
+    function holdRecolour(): void {
+        root._recolourHolds++
+    }
+    function releaseRecolour(): void {
+        if (root._recolourHolds > 0)
+            root._recolourHolds--
+        if (root._recolourHolds === 0)
+            root._flushColors()
+    }
+    function _flushColors(): void {
+        recolourFailsafe.stop()
+        const pending = root._pendingColors
+        root._pendingColors = null
+        if (pending)
+            root._commitColors(pending.next, pending.dark)
+    }
+    Timer {
+        id: recolourFailsafe
+        interval: 150
+        onTriggered: {
+            root._recolourHolds = 0
+            root._flushColors()
+        }
+    }
+
+    function _commitColors(next, dark) {
+        let changed = false
+        for (const key in next) {
+            const now = Appearance.m3colors[key]
+            const same = typeof now === "boolean" ? now === Boolean(next[key]) : Qt.colorEqual(now, next[key])
+            if (same) continue
+            Appearance.m3colors[key] = next[key]
+            changed = true
+        }
+
         if (Appearance.m3colors.darkmode !== dark) Appearance.m3colors.darkmode = dark
+        root.ready = true
+        if (changed) root.recoloured()
         _log("[MaterialThemeLoader] Colors applied successfully, darkmode:", Appearance.m3colors.darkmode)
     }
 
@@ -188,6 +248,47 @@ Singleton {
         root._forceApply = true
         root.applyColors(content)
     }
+    // Swapped (appearance.palette.swapAccents), the accent and the scheme's third colour trade roles, every tone with
+    // them, so the wallpaper's second colour leads. Before harmony, which then gathers the rest around the new accent.
+    // The shell only: apps keep the scheme as generated.
+    readonly property bool swapAccents: Config.options?.appearance?.palette?.swapAccents ?? false
+    onSwapAccentsChanged: {
+        const variant = (Config.options?.appearance?.palette?.type ?? "auto") !== "auto"
+        if (!root.isAutoTheme && !variant) {
+            ThemePresets.applyPreset(Config.options?.appearance?.theme ?? "", false, true)
+            return
+        }
+        const content = themeFileView.text()
+        if (!content) return
+        root._forceApply = true
+        root.applyColors(content)
+    }
+    function swapAccentRoles(next: var): void {
+        for (const key in next) {
+            if (!/^m3(on)?[Pp]rimary/.test(key)) continue
+            const twin = key.replace("primary", "tertiary").replace("Primary", "Tertiary")
+            if (next[twin] === undefined) continue
+            const held = next[key]
+            next[key] = next[twin]
+            next[twin] = held
+        }
+        if (next.m3surfaceTint !== undefined && next.m3primary !== undefined)
+            next.m3surfaceTint = next.m3primary
+        const hue = Qt.color(next.m3primary ?? "transparent").hslHue
+        if (next.m3inversePrimary !== undefined && hue >= 0)
+            next.m3inversePrimary = ColorUtils.atHue(next.m3inversePrimary, hue)
+    }
+    // A preset's colours as the shell shows them: a plain copy with the roles traded.
+    function swappedAccents(colors: var): var {
+        const next = {}
+        for (const key in colors) {
+            const value = colors[key]
+            if (typeof value !== "function") next[key] = value
+        }
+        root.swapAccentRoles(next)
+        return next
+    }
+
     function harmonize(next: var): void {
         const primary = Qt.color(next.m3primary ?? Appearance.m3colors.m3primary)
         if (root.harmony !== "accent" || primary.hslHue < 0 || primary.hslSaturation < 0.08)
@@ -305,7 +406,7 @@ Singleton {
     // wasted work — only the surface ramp the overlay writes has to catch up.
     Connections {
         target: Appearance
-        function onGlobalStyleChanged() {
+        function onStyleIdChanged() {
             root._log("[MaterialThemeLoader] globalStyle changed, re-applying external theming")
             root.requestExternalApply()
         }
@@ -472,18 +573,18 @@ Singleton {
     /// The login screen you see after starting the computer. It wears your wallpaper and colours.
     IpcHandler {
         target: "loginScreen"
-        /// `auto` (iRiS while you use iRiS, Classic otherwise), `classic` or `iris`
+        /// `auto` (the look of the family you use), `classic`, or a family's own look (`iris`, `waffle`)
         function set(look: string): string {
             const looks = ["auto", "classic"].concat(Plugins.loginScreens)
             if (looks.indexOf(look) < 0) return "unknown look: " + look + " (" + looks.join(", ") + ")"
             Config.setNestedValue("lock.loginScreen", look)
             return look
         }
-        // The composed login's layout: cover (the picture as a cover), frame (hung in a mat), lens (the time as a lens).
-        /// How the iRiS login is composed: `cover` (your picture sharp, the clock in a corner), `frame` (the picture
-        /// hung in a mat) or `lens` (the time cut out of the picture)
+        /// How a look with layouts is composed; iRiS: `cover` (your picture sharp, the clock in a corner), `frame` (the
+        /// picture hung in a mat) or `lens` (the time cut out of the picture)
         function style(name: string): string {
-            if (["cover", "frame", "lens"].indexOf(name) < 0) return "unknown style: " + name + " (cover, frame or lens)"
+            const styles = Plugins.loginScreens.reduce((all, look) => all.concat(Plugins.loginStyles(look)), [])
+            if (styles.indexOf(name) < 0) return "unknown style: " + name + " (" + styles.join(", ") + ")"
             Config.setNestedValue("lock.loginStyle", name)
             return name
         }
@@ -492,7 +593,10 @@ Singleton {
             if (!root.loginScreenInstalled) return "not installed"
             const look = String(Config.options?.lock?.loginScreen ?? "auto")
             const worn = look === "auto" ? (Plugins.loginScreen(Plugins.active) || "classic") : look
-            const shown = Plugins.loginScreens.includes(worn) ? worn + ", " + String(Config.options?.lock?.loginStyle ?? "lens") : "classic"
+            const styles = Plugins.loginStyles(worn)
+            const style = String(Config.options?.lock?.loginStyle ?? "")
+            const shown = !Plugins.loginScreens.includes(worn) ? "classic"
+                : styles.length > 0 ? worn + ", " + (styles.includes(style) ? style : styles[styles.length - 1]) : worn
             return look === "auto" ? "auto (" + shown + ")" : shown
         }
         /// Copy the current colours, wallpaper and style to the login screen now

@@ -12,7 +12,6 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
-import Quickshell.Hyprland
 
 Scope {
     id: root
@@ -30,6 +29,7 @@ Scope {
             id: regionSelectorLoader
             required property var modelData
             active: GlobalStates.regionSelectorOpen
+                && (!GlobalStates.regionSelectorWholeScreen || regionSelectorLoader.modelData === GlobalStates.focusedScreen)
 
             sourceComponent: RegionSelection {
                 screen: regionSelectorLoader.modelData

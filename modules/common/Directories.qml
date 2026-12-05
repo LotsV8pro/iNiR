@@ -22,6 +22,7 @@ Singleton {
     readonly property string pictures: StandardPaths.standardLocations(StandardPaths.PicturesLocation)[0]
     readonly property string music: StandardPaths.standardLocations(StandardPaths.MusicLocation)[0]
     readonly property string videos: StandardPaths.standardLocations(StandardPaths.MoviesLocation)[0]
+    readonly property string genericData: StandardPaths.standardLocations(StandardPaths.GenericDataLocation)[0]
     readonly property string homePath: FileUtils.trimFileProtocol(home)
     readonly property string configPath: FileUtils.trimFileProtocol(config)
     readonly property string statePath: FileUtils.trimFileProtocol(state)
@@ -36,10 +37,15 @@ Singleton {
     // Other dirs used by the shell, without "file://"
     property string assetsPath: Quickshell.shellPath("assets")
     property string scriptPath: Quickshell.shellPath("scripts")
+    // The inir binary (inir-cli), required (docs/adr/0007). The launcher that starts the shell names it (INIR_CLI); a
+    // shell started any other way reaches it through this tree's launcher, which hands over to it.
+    readonly property string inir: Quickshell.env("INIR_CLI") || Quickshell.shellPath("scripts/inir")
     property string scriptsPath: FileUtils.trimFileProtocol(scriptPath)
     property string stateUserPath: `${Directories.statePath}/user`
     property string wallpapersPath: Config.options?.wallpapers?.directory || `${Directories.picturesPath}/Wallpapers`
     property string screenshotsPath: Config.options?.regionSelector?.savePath || `${Directories.picturesPath}/Screenshots`
+    // Your own sound packs, one folder each (Audio.qml)
+    readonly property string soundPacksPath: `${FileUtils.trimFileProtocol(genericData)}/inir/sounds`
     property string persistentStatesPath: `${Directories.statePath}/states.json`
     // A plugin that is not a family keeps its own options here, never in config.json: removing it leaves the person's
     // settings as they were, and installing it again finds its options where it left them.
@@ -114,6 +120,7 @@ Singleton {
     property string generatedMaterialThemePath: `${Directories.stateUserPath}/generated/colors.json`
     property string generatedPalettePath: `${Directories.stateUserPath}/generated/palette.json`
     property string generatedAppPalettePath: `${Directories.stateUserPath}/generated/app-palette.json`
+    property string generatedAppLookPath: `${Directories.stateUserPath}/generated/app-look.json`
     property string generatedTerminalPalettePath: `${Directories.stateUserPath}/generated/terminal.json`
     property string generatedThemeMetaPath: `${Directories.stateUserPath}/generated/theme-meta.json`
     property string generatedChromiumThemePath: `${Directories.stateUserPath}/generated/chromium.theme`

@@ -1,7 +1,7 @@
 # NixOS
 
 iNiR ships a flake with a package, a NixOS module, a Home Manager module and a starter template. On NixOS you get
-the same iNiR as on Arch: the same three families, the same Hub, the same Settings and the same updates.
+the same iNiR as on Arch: the same four families, the same Hub, the same Settings and the same updates.
 
 ## How it fits together
 
@@ -10,10 +10,12 @@ the same iNiR as on Arch: the same three families, the same Hub, the same Settin
 - **Your copy lives in your home.** The first time the shell starts after the package changes, it brings
   `~/.config/quickshell/inir` in step with the package, as `inir update` does on other distros. Your config,
   wallpapers and themes stay where they are.
-- **Families, themes and widgets come from the Hub.** Material, Waffle and iRiS are Hub items, like every theme and
+- **Families, themes and widgets come from the Hub.** Material, Waffle, iRiS and NiHiL are Hub items, like every theme and
   widget. The shell installs the families your config uses from [inir.space/hub](https://inir.space/hub) on its
   first start, and **Settings › Hub** adds more. You don't declare them in Nix, and switching family works the moment
   the shell is up.
+- **iNiR Files comes in the package.** On x86_64 it is the same build other distros get: start it from the launcher or
+  with `inir-files`.
 
 ## Start a new system from the template
 

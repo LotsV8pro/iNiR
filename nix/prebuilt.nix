@@ -1,7 +1,7 @@
 # The binaries every iNiR install runs, at the versions the base pins in sdata/prebuilt.json (the same release files
-# setup fetches on other distros, checked by the same sha256): qs-rs (Quickshell in Rust with its own Qt), inir-accel
-# and the inir command. Nixpkgs builds none of them, so the release files are patched for the store: qs-rs and
-# inir-accel get their interpreter and libraries from nixpkgs, the inir command is static.
+# setup fetches on other distros, checked by the same sha256): qs-rs (Quickshell in Rust with its own Qt), inir-accel,
+# inir-files and the inir command. Nixpkgs builds none of them, so the release files are patched for the store: the
+# parts get their interpreter and libraries from nixpkgs, the inir command is static.
 # Each part keeps the layout setup gives it under ~/.local/share/inir (<dest>/<version>/ with its .sha256), so setup
 # links them there and the shell, `inir doctor` and `inir version` find them exactly as on any distro.
 { pkgs, withWebEngine ? false }:
@@ -24,8 +24,15 @@ let
   qsPin = pins.parts.qs-rs;
   webPin = pins.parts.qs-rs-webengine // { inherit (qsPin) version; };
   accelPin = if arch == "x86_64" then pins.parts.inir-accel else pins.parts."inir-accel-${arch}";
+  filesPin = pins.parts.inir-files;
+
+  pinned = lib.attrNames (lib.filterAttrs
+    (_: pin: !(pin ? "with") && pin.sha256 != "" && (pin.arch or "x86_64") == arch)
+    pins.parts);
 in
-rec {
+lib.fix (self: {
+  parts = map (name: self.${lib.removeSuffix "-${arch}" name}) pinned;
+
   # qs-rs is built for x86_64 alone (sdata/prebuilt.json); on aarch64 the shell runs on nixpkgs' Quickshell
   qs-rs = if arch != "x86_64" then null else stdenv.mkDerivation {
     pname = "qs-rs" + lib.optionalString withWebEngine "-webengine";
@@ -125,6 +132,30 @@ rec {
     };
   };
 
+  inir-files = if arch != "x86_64" then null else stdenv.mkDerivation {
+    pname = "inir-files";
+    inherit (filesPin) version;
+    src = release filesPin;
+    dontStrip = true;
+    nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+    buildInputs = [ stdenv.cc.cc.lib ];
+    installPhase = ''
+      runHook preInstall
+      dir="$out/${filesPin.dest}/${filesPin.version}"
+      mkdir -p "$dir"
+      cp -a . "$dir/"
+      echo ${filesPin.sha256} > "$dir/.sha256"
+      runHook postInstall
+    '';
+    meta = {
+      description = "The native QML + Rust file manager of the iNiR desktop";
+      homepage = "https://github.com/snowarch/inir-files";
+      license = lib.licenses.gpl3Only;
+      sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
+      platforms = [ "x86_64-linux" ];
+    };
+  };
+
   inir-cli = stdenv.mkDerivation {
     pname = "inir-cli";
     inherit (pins.cli) version;
@@ -148,4 +179,4 @@ rec {
       mainProgram = "inir";
     };
   };
-}
+})

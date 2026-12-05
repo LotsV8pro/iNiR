@@ -4,7 +4,7 @@ These are the things that do not work, work differently, or will catch you out. 
 
 ## Compositor
 
-iNiR runs on Niri and on Umbriel. On Umbriel a few things work differently: window previews are stills, and Niri's own Settings rows are hidden ([Compositors](COMPOSITORS.md#what-differs-from-niri) lists them). Hyprland is not supported, so anything that only worked on Hyprland does not work here.
+iNiR runs on Niri, Umbriel and Hyprland. On Umbriel a few things work differently: window previews are stills, and Niri's own Settings rows are hidden ([Compositors](COMPOSITORS.md#what-differs-from-niri) lists them). On Hyprland, Settings shows Hyprland's own options instead of Niri's ([Compositors](COMPOSITORS.md#hyprland)).
 
 ## Hardware
 
@@ -39,7 +39,7 @@ Clipboard history needs `cliphist`. It keeps the latest 400 entries. Image entri
 - Firefox and its forks (LibreWolf, Floorp, Waterfox, Zen) read the new colours when they start.
 - Chromium browsers (Chrome, Chromium, ungoogled-chromium, Brave, Helium, Thorium) repaint a few seconds after a wallpaper change. The first time, iNiR asks for your password once, to set up their policy folders.
 - Vivaldi, Edge and Opera are not themed.
-- Terminal colours are set in Settings › Themes › Advanced › Terminal Colors (Waffle: Themes › Terminal Colors; iRiS: Colour › App colours). That covers alacritty, btop, foot, ghostty, kitty, konsole, lazygit, starship, wezterm and yazi. Other terminals need their colours set by hand.
+- Terminal colours are set in Settings › Themes › Advanced › Terminal Colors (Waffle: Themes › Terminal Colors; iRiS: Style › App colours). That covers alacritty, btop, foot, ghostty, kitty, konsole, lazygit, starship, wezterm and yazi. Other terminals need their colours set by hand.
 
 ## Overview and windows
 

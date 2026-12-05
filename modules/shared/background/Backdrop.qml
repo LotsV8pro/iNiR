@@ -9,13 +9,12 @@ import qs.modules.common.models
 import QtQuick
 import QtQuick.Effects
 import QtMultimedia
-import Qt5Compat.GraphicalEffects as GE
 import Quickshell
-import Quickshell.Io
 import Quickshell.Wayland
 
 Variants {
     id: root
+    property string family: ""
     model: Quickshell.screens
 
     PanelWindow {
@@ -38,12 +37,16 @@ Variants {
         // and as the desktop itself when the wallpaper is hidden ("only the backdrop"). Mapped only in the overview
         // (10-22) it left a grey desktop and vanished at both ends of the overview's motion (his 10-30). Its media only
         // play in the overview, so outside it the surface is one still buffer.
-        visible: true
+        // Umbriel has no place-within-backdrop: a Background surface stacks over the wallpaper in map order (after a
+        // restart, over awww's) and its overview mirrors that stack into every workspace, blurred. Its overview blurs
+        // the desktop by itself, so there the backdrop is mapped only as the desktop ("only the backdrop").
+        visible: CompositorService.niriNative || (backdropOptions.hideWallpaper ?? false)
 
         // Material ii backdrop config (independent)
-        readonly property var iiBackdrop: Config.options?.background?.backdrop ?? {}
+        readonly property bool ownBackdrop: root.family.length > 0 && Plugins.active === root.family && Wallpapers.activeOwnBackground !== null
+        readonly property var backdropOptions: (backdropWindow.ownBackdrop ? Wallpapers.activeOwnBackground : Config.options?.background)?.backdrop ?? {}
 
-        readonly property int backdropBlurRadius: iiBackdrop.blurRadius ?? 32
+        readonly property int backdropBlurRadius: backdropOptions.blurRadius ?? 32
 
         // Backdrop still needs a full-quality source before blur is applied. A
         // half-resolution decode was noticeably soft on low-resolution images and
@@ -58,103 +61,41 @@ Variants {
             Math.ceil(((screen?.width ?? 1920) + backdropDecodeOverflow * 2) * backdropDecodeScale),
             Math.ceil(((screen?.height ?? 1080) + backdropDecodeOverflow * 2) * backdropDecodeScale))
         // A live wallpaper plays from the cached copy at the output's height, not a 4K original.
-        readonly property string videoSource: {
-            const path = wallpaperIsVideo ? Wallpapers.videoPlaybackPath(wallpaperPathRaw, Math.ceil((screen?.height ?? 1080) * backdropDecodeScale)) : ""
-            return !path ? "" : path.startsWith("file://") ? path : ("file://" + path)
-        }
+        readonly property int videoDecodeHeight: Math.ceil((screen?.height ?? 1080) * backdropDecodeScale)
         readonly property int thumbnailBlurStrength: Config.options?.background?.effects?.thumbnailBlurStrength ?? 50
-        readonly property bool enableAnimatedBlur: iiBackdrop.enableAnimatedBlur ?? false
+        readonly property bool enableAnimatedBlur: backdropOptions.enableAnimatedBlur ?? false
         // Niri's backdrop is a full-screen visual layer, not a photo viewer. It
         // must always cover the output; persisted legacy `fit` values are ignored.
         readonly property int imageFillMode: Image.PreserveAspectCrop
         readonly property int videoFillMode: VideoOutput.PreserveAspectCrop
-        readonly property int backdropDim: iiBackdrop.dim ?? 35
-        readonly property real backdropSaturation: iiBackdrop.saturation ?? 0
-        readonly property real backdropContrast: iiBackdrop.contrast ?? 0
-        readonly property bool vignetteEnabled: iiBackdrop.vignetteEnabled ?? false
-        readonly property real vignetteIntensity: iiBackdrop.vignetteIntensity ?? 0.5
-        readonly property real vignetteRadius: iiBackdrop.vignetteRadius ?? 0.7
-        readonly property bool useAuroraStyle: iiBackdrop.useAuroraStyle ?? false
-        readonly property real auroraOverlayOpacity: iiBackdrop.auroraOverlayOpacity ?? 0.38
-        readonly property bool enableAnimation: iiBackdrop.enableAnimation ?? false
+        readonly property int backdropDim: backdropOptions.dim ?? 35
+        readonly property real backdropSaturation: backdropOptions.saturation ?? 0
+        readonly property real backdropContrast: backdropOptions.contrast ?? 0
+        readonly property bool vignetteEnabled: backdropOptions.vignetteEnabled ?? false
+        readonly property real vignetteIntensity: backdropOptions.vignetteIntensity ?? 0.5
+        readonly property real vignetteRadius: backdropOptions.vignetteRadius ?? 0.7
+        readonly property bool useAuroraStyle: backdropOptions.useAuroraStyle ?? false
+        readonly property real auroraOverlayOpacity: backdropOptions.auroraOverlayOpacity ?? 0.38
+        readonly property bool enableAnimation: backdropOptions.enableAnimation ?? false
 
-        // Per-monitor main wallpaper path (resolves per-monitor when multi-monitor enabled)
-        readonly property string _perMonitorMainPath: {
-            if (WallpaperListener.multiMonitorEnabled) {
-                const monName = WallpaperListener.getMonitorName(backdropWindow.modelData)
-                const data = WallpaperListener.effectivePerMonitor[monName]
-                if (data && data.path) return data.path
-            }
-            return Config.options?.background?.wallpaperPath ?? ""
-        }
+        readonly property string wallpaperPathRaw: Wallpapers.currentWallpaperPathForTarget(
+            backdropWindow.ownBackdrop ? root.family + "-backdrop" : "backdrop",
+            WallpaperListener.multiMonitorEnabled ? WallpaperListener.getMonitorName(backdropWindow.modelData) : "")
 
-        // Per-monitor backdrop path (if multi-monitor enabled and monitor has custom backdrop)
-        readonly property string _perMonitorBackdropPath: {
-            if (WallpaperListener.multiMonitorEnabled) {
-                const monName = WallpaperListener.getMonitorName(backdropWindow.modelData)
-                const data = WallpaperListener.effectivePerMonitor[monName]
-                if (data && data.backdropPath) return data.backdropPath
-            }
-            return ""
-        }
-
-        // Raw wallpaper path (before thumbnail substitution)
-        readonly property string wallpaperPathRaw: {
-            const useMain = iiBackdrop.useMainWallpaper ?? true;
-            const mainPath = _perMonitorMainPath;
-            // Per-monitor backdrop takes priority, then global backdrop, then main wallpaper
-            if (!useMain) {
-                const perMonBd = _perMonitorBackdropPath
-                if (perMonBd) return perMonBd
-                const globalBd = iiBackdrop.wallpaperPath || ""
-                if (globalBd) return globalBd
-            }
-            return mainPath;
-        }
-        
-        readonly property bool wallpaperIsVideo: {
-            const lowerPath = wallpaperPathRaw.toLowerCase();
-            return lowerPath.endsWith(".mp4") || lowerPath.endsWith(".webm") || lowerPath.endsWith(".mkv") || lowerPath.endsWith(".avi") || lowerPath.endsWith(".mov");
-        }
-        
-        readonly property bool wallpaperIsGif: {
-            return wallpaperPathRaw.toLowerCase().endsWith(".gif");
-        }
-
-        readonly property string effectiveWallpaperPath: wallpaperPathRaw
-        readonly property string frozenVideoFramePath: {
-            const _dep = Wallpapers.videoFirstFrames
-            if (!wallpaperIsVideo || enableAnimation)
-                return ""
-            const frame = Wallpapers.getVideoFirstFramePath(wallpaperPathRaw)
-            if (!frame) {
-                // Asked after the binding: asking inside it writes the frames it reads (a binding loop).
-                const path = wallpaperPathRaw
-                Qt.callLater(() => Wallpapers.ensureVideoFirstFrame(path))
-                return ""
-            }
-            return frame.startsWith("file://") ? frame : ("file://" + frame)
-        }
-        readonly property bool useFrozenVideoFrame: frozenVideoFramePath.length > 0
-
-        // For ColorQuantizer: needs an image source (can't decode video files)
-        // Uses first-frame cache for videos, config thumbnail as fallback
-        readonly property string colorSourcePath: {
-            if (wallpaperIsVideo)
-                return Wallpapers.stillUrlFor(wallpaperPathRaw)
-            return wallpaperPathRaw
-        }
+        readonly property bool wallpaperIsVideo: Wallpapers.isVideoFile(wallpaperPathRaw)
+        readonly property bool wallpaperIsGif: wallpaperPathRaw.toLowerCase().endsWith(".gif")
+        // A still backdrop of a live wallpaper is its frame: no decoder stays open for it.
+        readonly property bool liveVideo: wallpaperIsVideo && enableAnimation
+        readonly property bool frozenVideo: wallpaperIsVideo && !enableAnimation
+        readonly property bool mediaPlays: backdropWindow.enableAnimation && !GlobalStates.screenLocked
+            && !Appearance._gameModeActive && !Wallpapers.batteryPauseActive
+            && (!CompositorService.isNiri || NiriService.inOverview)
 
         // Color quantizer for aurora-style adaptive colors
         ColorQuantizer {
             id: backdropColorQuantizer
             source: (Appearance.auroraEverywhere || Appearance.angelEverywhere)
-                ? (backdropWindow.colorSourcePath
-                    ? (backdropWindow.colorSourcePath.startsWith("file://")
-                        ? backdropWindow.colorSourcePath
-                        : "file://" + backdropWindow.colorSourcePath)
-                    : "")
-                : ""
+                ? Wallpapers.stillUrlFor(backdropWindow.wallpaperPathRaw) : ""
             depth: 0
             rescaleSize: 10
         }
@@ -184,12 +125,7 @@ Variants {
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
                 fillMode: backdropWindow.imageFillMode
-                source: backdropWindow.effectiveWallpaperPath && !backdropWindow.wallpaperIsGif && !backdropWindow.wallpaperIsVideo
-                        && !Wallpapers.isVideoFile(backdropWindow.effectiveWallpaperPath)
-                    ? (backdropWindow.effectiveWallpaperPath.startsWith("file://")
-                        ? backdropWindow.effectiveWallpaperPath
-                        : "file://" + backdropWindow.effectiveWallpaperPath)
-                    : ""
+                source: !backdropWindow.wallpaperIsGif && !backdropWindow.wallpaperIsVideo ? backdropWindow.wallpaperPathRaw : ""
                 visible: !backdropWindow.useAuroraStyle && !backdropWindow.wallpaperIsGif && !backdropWindow.wallpaperIsVideo
                 sourceSize: backdropWindow.backdropSourceSize
                 enableTransitions: false
@@ -213,18 +149,13 @@ Variants {
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
                 fillMode: backdropWindow.imageFillMode
-                source: backdropWindow.wallpaperIsGif && backdropWindow.wallpaperPathRaw
-                    ? (backdropWindow.wallpaperPathRaw.startsWith("file://")
-                        ? backdropWindow.wallpaperPathRaw
-                        : "file://" + backdropWindow.wallpaperPathRaw)
-                    : ""
+                source: backdropWindow.wallpaperIsGif ? Wallpapers.stillUrlFor(backdropWindow.wallpaperPathRaw) : ""
                 asynchronous: true
                 cache: false
                 smooth: true
                 mipmap: false
                 visible: !backdropWindow.useAuroraStyle && backdropWindow.wallpaperIsGif
-                playing: visible && backdropWindow.enableAnimation && !GlobalStates.screenLocked && !Appearance._gameModeActive && !Wallpapers.batteryPauseActive
-                    && (!CompositorService.isNiri || NiriService.inOverview)
+                playing: visible && backdropWindow.mediaPlays
 
                 layer.enabled: visible && Appearance.effectsEnabled
                     && backdropWindow.enableAnimatedBlur
@@ -238,15 +169,13 @@ Variants {
                 }
             }
 
-            // A disabled animated backdrop is visually a still image. Once the
-            // representative frame exists, render that image and release FFmpeg
-            // instead of retaining a paused fullscreen decoder indefinitely.
+            // A disabled animated backdrop is a still image: it renders that image and releases the decoder.
             Image {
                 id: frozenVideoWallpaper
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
-                visible: !backdropWindow.useAuroraStyle && backdropWindow.useFrozenVideoFrame
-                source: visible ? backdropWindow.frozenVideoFramePath : ""
+                visible: !backdropWindow.useAuroraStyle && backdropWindow.frozenVideo
+                source: visible ? Wallpapers.stillUrlFor(backdropWindow.wallpaperPathRaw) : ""
                 fillMode: backdropWindow.imageFillMode
                 asynchronous: true
                 cache: false
@@ -265,58 +194,15 @@ Variants {
                 }
             }
 
-            // Video wallpaper. Keep the decoder only while animation is enabled,
-            // or briefly while the cached still frame is being generated.
-            Video {
-                id: videoWallpaper
+            VideoCrossfader {
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
-                visible: !backdropWindow.useAuroraStyle && backdropWindow.wallpaperIsVideo
-                    && !backdropWindow.useFrozenVideoFrame
-                source: {
-                    // The Aurora branch owns its own player. Keep this pipeline
-                    // completely unloaded while that style is visible.
-                    if (!videoWallpaper.visible || !backdropWindow.wallpaperIsVideo) return "";
-                    return backdropWindow.videoSource;
-                }
+                visible: !backdropWindow.useAuroraStyle && backdropWindow.liveVideo
+                source: visible ? backdropWindow.wallpaperPathRaw : ""
+                decodeHeight: backdropWindow.videoDecodeHeight
                 fillMode: backdropWindow.videoFillMode
-                loops: MediaPlayer.Infinite
-                muted: true
-                autoPlay: true
-
-                readonly property bool shouldPlay: backdropWindow.enableAnimation && !GlobalStates.screenLocked && !Appearance._gameModeActive && !Wallpapers.batteryPauseActive
-                    && (!CompositorService.isNiri || NiriService.inOverview)
-
-                // Leaving the Overview holds the frame; only a still backdrop shows the first one.
-                function pausePlayback() {
-                    pause()
-                    if (!backdropWindow.enableAnimation) seek(0)
-                }
-
-                onPlaybackStateChanged: {
-                    if (playbackState === MediaPlayer.PlayingState && !shouldPlay) {
-                        pausePlayback()
-                    }
-                    if (playbackState === MediaPlayer.StoppedState && visible && shouldPlay) {
-                        play()
-                    }
-                }
-
-                onShouldPlayChanged: {
-                    if (visible && backdropWindow.wallpaperIsVideo) {
-                        if (shouldPlay) play()
-                        else pausePlayback()
-                    }
-                }
-
-                onVisibleChanged: {
-                    if (visible && backdropWindow.wallpaperIsVideo) {
-                        if (shouldPlay) play()
-                        else pausePlayback()
-                    } else {
-                        pause()
-                    }
-                }
+                enableTransitions: false
+                shouldPlay: backdropWindow.mediaPlays
 
                 layer.enabled: visible && Appearance.effectsEnabled
                     && backdropWindow.enableAnimatedBlur
@@ -338,7 +224,7 @@ Variants {
                 fillMode: backdropWindow.imageFillMode
                 // Decoded only when it can show: off, it held a hidden half-size copy of the wallpaper per output.
                 source: backdropWindow.useAuroraStyle && !backdropWindow.wallpaperIsGif && !backdropWindow.wallpaperIsVideo
-                    ? wallpaper.source : ""
+                    ? Wallpapers.stillUrlFor(backdropWindow.wallpaperPathRaw) : ""
                 asynchronous: true
                 cache: false
                 smooth: true
@@ -378,8 +264,7 @@ Variants {
                 smooth: true
                 mipmap: false
                 visible: backdropWindow.useAuroraStyle && backdropWindow.wallpaperIsGif
-                playing: visible && backdropWindow.enableAnimation && !GlobalStates.screenLocked && !Appearance._gameModeActive && !Wallpapers.batteryPauseActive
-                    && (!CompositorService.isNiri || NiriService.inOverview)
+                playing: visible && backdropWindow.mediaPlays
 
                 layer.enabled: visible && Appearance.effectsEnabled
                     && backdropWindow.enableAnimatedBlur
@@ -399,8 +284,8 @@ Variants {
                 id: auroraFrozenVideoWallpaper
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
-                visible: backdropWindow.useAuroraStyle && backdropWindow.useFrozenVideoFrame
-                source: visible ? backdropWindow.frozenVideoFramePath : ""
+                visible: backdropWindow.useAuroraStyle && backdropWindow.frozenVideo
+                source: visible ? Wallpapers.stillUrlFor(backdropWindow.wallpaperPathRaw) : ""
                 fillMode: backdropWindow.imageFillMode
                 asynchronous: true
                 cache: false
@@ -423,56 +308,17 @@ Variants {
                 }
             }
 
-            // Aurora-style for Videos
-            Video {
+            // Aurora-style for Videos: a player of its own, so the other one is never loaded behind it.
+            VideoCrossfader {
                 id: auroraVideoWallpaper
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
-                visible: backdropWindow.useAuroraStyle && backdropWindow.wallpaperIsVideo
-                    && !backdropWindow.useFrozenVideoFrame
-                source: {
-                    // Do not borrow videoWallpaper.source: that kept the hidden
-                    // non-Aurora MediaPlayer loaded as a second decoder.
-                    if (!auroraVideoWallpaper.visible) return "";
-                    return backdropWindow.videoSource;
-                }
+                visible: backdropWindow.useAuroraStyle && backdropWindow.liveVideo
+                source: visible ? backdropWindow.wallpaperPathRaw : ""
+                decodeHeight: backdropWindow.videoDecodeHeight
                 fillMode: backdropWindow.videoFillMode
-                loops: MediaPlayer.Infinite
-                muted: true
-                autoPlay: true
-
-                readonly property bool shouldPlay: backdropWindow.enableAnimation && !GlobalStates.screenLocked && !Appearance._gameModeActive && !Wallpapers.batteryPauseActive
-                    && (!CompositorService.isNiri || NiriService.inOverview)
-
-                function pausePlayback() {
-                    pause()
-                    if (!backdropWindow.enableAnimation) seek(0)
-                }
-
-                onPlaybackStateChanged: {
-                    if (playbackState === MediaPlayer.PlayingState && !shouldPlay) {
-                        pausePlayback()
-                    }
-                    if (playbackState === MediaPlayer.StoppedState && visible && shouldPlay) {
-                        play()
-                    }
-                }
-
-                onShouldPlayChanged: {
-                    if (visible && backdropWindow.wallpaperIsVideo) {
-                        if (shouldPlay) play()
-                        else pausePlayback()
-                    }
-                }
-
-                onVisibleChanged: {
-                    if (visible && backdropWindow.wallpaperIsVideo) {
-                        if (shouldPlay) play()
-                        else pausePlayback()
-                    } else {
-                        pause()
-                    }
-                }
+                enableTransitions: false
+                shouldPlay: backdropWindow.mediaPlays
 
                 layer.enabled: visible && Appearance.effectsEnabled
                     && backdropWindow.enableAnimatedBlur

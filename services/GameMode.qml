@@ -50,6 +50,47 @@ Singleton {
         return hasFullscreenOnOutput("")
     }
     
+    // Outputs whose desktop rests under a fullscreen window: its surface stays mapped with its last frame and draws
+    // nothing. It rests the moment the window covers it, so nothing Game mode turns off shows while the window grows,
+    // and draws again a beat after it leaves, once what Game mode turned off is back: the first picture seen on the
+    // way out is the last one seen on the way in.
+    readonly property string _coveredNow: {
+        if (!CompositorService.isNiri) return ""
+        return Object.keys(NiriService.outputs ?? {}).filter(name => root.hasFullscreenOnOutput(name)).sort().join("\n")
+    }
+    property var _resting: ({})
+    property bool _desktopDrawn: false
+    function _restCovered(): void {
+        const next = {}
+        for (const name of (root._coveredNow.length > 0 && root._desktopDrawn ? root._coveredNow.split("\n") : [])) next[name] = true
+        root._resting = next
+    }
+    on_CoveredNowChanged: {
+        const now = root._coveredNow.length > 0 ? root._coveredNow.split("\n") : []
+        if (Object.keys(root._resting).some(name => !now.includes(name))) wakeTimer.restart()
+        if (root._desktopDrawn && now.some(name => !root._resting[name])) {
+            const next = Object.assign({}, root._resting)
+            now.forEach(name => next[name] = true)
+            root._resting = next
+        }
+    }
+    Timer {
+        id: wakeTimer
+        interval: 300
+        onTriggered: root._restCovered()
+    }
+    Timer {
+        interval: 4000
+        running: true
+        onTriggered: {
+            root._desktopDrawn = true
+            root._restCovered()
+        }
+    }
+    function desktopRestsOn(outputName: string): bool {
+        return Boolean(root._resting[outputName])
+    }
+
     // Suppress niri reload toast briefly after GameMode changes
     property bool suppressNiriToast: false
 
@@ -65,15 +106,8 @@ Singleton {
     readonly property bool minimalMode: Config.options?.gameMode?.minimalMode ?? true
     readonly property bool visualizersSuppressed: active && disableVisualizers
     readonly property bool controlNiriAnimations: Config.options?.gameMode?.disableNiriAnimations ?? true
-    
-    // React to controlNiriAnimations changes while active
-    onControlNiriAnimationsChanged: {
-        if (active && CompositorService.niriNative) {
-            // When setting enabled AND gamemode active -> disable niri animations
-            // When setting disabled -> re-enable niri animations
-            setNiriAnimations(!active || !controlNiriAnimations)
-        }
-    }
+
+    onControlNiriAnimationsChanged: if (CompositorService.niriNative) niriAnimDebounce.restart()
 
     readonly property bool suppressNotifications: Config.options?.gameMode?.suppressNotifications ?? true
 
@@ -297,58 +331,51 @@ Singleton {
         onTriggered: {
             root._loadState()
             if (CompositorService.niriNative)
-                startupNiriSyncTimer.restart()
+                niriAnimDebounce.restart()
         }
     }
 
-    Timer {
-        id: startupNiriSyncTimer
-        interval: 900
-        repeat: false
-        onTriggered: {
-            if (!CompositorService.niriNative || !root.controlNiriAnimations)
-                return
-            const shouldEnable = !root.active
-            root._lastNiriAnimState = shouldEnable
-            root.setNiriAnimations(shouldEnable)
-        }
-    }
-
-    // Niri animations control — targets the modular animations file
-    readonly property string niriAnimationsPath: {
-        const configDir = (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config"))
-        const modularPath = configDir + "/niri/config.d/60-animations.kdl"
-        return modularPath
-    }
     readonly property string niriConfigPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/niri/config.kdl"
+    readonly property string niriAnimationsPath: niriConfigPath.slice(0, -"config.kdl".length) + "config.d/60-animations.kdl"
 
-    function setNiriAnimations(enabled) {
-        if (!controlNiriAnimations) return
+    function syncNiriAnimations(file: FileView): void {
+        const before = file.text()
+        let after = before.replace(/^[ \t]+off; \/\/ inir:game-mode\r?\n/m, "")
+        if (active && controlNiriAnimations) {
+            const block = /^(animations[ \t]*\{[ \t]*\r?\n(?:[ \t]*(?:\/\/[^\r\n]*)?\r?\n)*?)([ \t]+)(\/\/[ \t]*off[ \t]*)(\r?\n)([\s\S]*?)(?=^\})/m
+            after = after.replace(block, (body, start, indent, placeholder, newline, rest) => {
+                const userOff = rest.split("\n").some(line => line.startsWith(indent)
+                    && /^off[ \t]*(?:;|\/\/|\r?$)/.test(line.slice(indent.length)))
+                return userOff ? body : `${start}${indent}off; // inir:game-mode${newline}${indent}${placeholder}${newline}${rest}`
+            })
+        }
+        if (after === before) return
+        root.suppressNiriToast = true
+        suppressClearTimer.restart()
+        file.setText(after)
+    }
 
-        // Try modular file first, fall back to root config.kdl
-        const targetFile = niriAnimationsPath
-        const fallbackFile = niriConfigPath
-        const sedExpr = enabled
-            ? "sed -i '/^animations {/,/^}/ s/^\\([ \\t]*\\)off$/\\1\\/\\/off/'"
-            : "sed -i '/^animations {/,/^}/ s/^\\([ \\t]*\\)\\/\\/[ \\t]*off$/\\1off/'"
-
-        niriAnimProcess.command = [
-            "bash",
-            "-c",
-            "if [ -f \"" + targetFile + "\" ]; then " + sedExpr + " \"" + targetFile + "\"; " +
-            "else " + sedExpr + " \"" + fallbackFile + "\"; fi\n" +
-            "niri msg action reload-config"
-        ]
-        niriAnimProcess.running = true
+    FileView {
+        id: niriAnimationFile
+        printErrors: false
+        atomicWrites: true
+        blockWrites: true
+        watchChanges: root.active && root.controlNiriAnimations
+        onFileChanged: reload()
+        onLoaded: root.syncNiriAnimations(niriAnimationFile)
+        onSaveFailed: error => console.warn("[GameMode] Could not update Niri animations:", error)
     }
 
     Process {
-        id: niriAnimProcess
-        onExited: (code, status) => {
-            if (code === 0) {
-                root._log("[GameMode] Niri animations updated")
+        id: niriAnimationPathProbe
+        command: ["realpath", "-e", "--", root.niriAnimationsPath, root.niriConfigPath]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const path = text.split("\n", 1)[0]
+                if (!path) return
+                if (niriAnimationFile.path === path) niriAnimationFile.reload()
+                else niriAnimationFile.path = path
             }
-            suppressClearTimer.restart()
         }
     }
 
@@ -361,28 +388,16 @@ Singleton {
         }
     }
 
-    // Track last niri animation state to avoid redundant updates
-    property bool _lastNiriAnimState: true
-
-    // Debounce timer for niri animation changes
     Timer {
         id: niriAnimDebounce
         interval: 500
-        onTriggered: {
-            const shouldEnable = !root.active
-            if (shouldEnable !== root._lastNiriAnimState) {
-                root._lastNiriAnimState = shouldEnable
-                root.setNiriAnimations(shouldEnable)
-            }
-        }
+        onTriggered: if (CompositorService.niriNative) niriAnimationPathProbe.running = true
     }
 
     onActiveChanged: {
         root._log("[GameMode] Active:", active, "(manual:", _manualActive, "auto:", _reactiveAutoActive, ")")
-        if (CompositorService.isNiri && controlNiriAnimations) {
-            root.suppressNiriToast = true
+        if (CompositorService.niriNative && controlNiriAnimations)
             niriAnimDebounce.restart()
-        }
         if (root.discoverOverlayInstalled)
             discoverOverlayDebounce.restart()
     }

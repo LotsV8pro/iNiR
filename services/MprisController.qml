@@ -21,11 +21,13 @@ Singleton {
 	// filtering without changing player identity, and a fresh array here makes
 	// Repeater-based popups destroy/recreate delegates mid-track transition.
 	property list<MprisPlayer> displayPlayers: []
+	readonly property list<MprisPlayer> selectablePlayers: (displayPlayers?.length ?? 0) > 0 ? displayPlayers : players
 	
 	// Quickshell reads Position from D-Bus only on a track or playback change or a Seeked signal and
 	// extrapolates in between. Browsers skip Seeked for some in-page seeks, so the shown time drifts
-	// until the next track. While a player plays, its real Position is read every few seconds and a
-	// drift past 1.5 s becomes an offset that positionOf() applies; nothing is ever seeked.
+	// until the next track. While a player plays, its real Position is read every few seconds: qs-rs
+	// takes it as the position itself (syncPosition); on Quickshell (aarch64) busctl reads it and a drift
+	// past 1.5 s becomes an offset that positionOf() applies. Nothing is ever seeked.
 	property var positionOffsets: ({})
 	function positionOf(player): real {
 		if (!player) return 0
@@ -243,7 +245,10 @@ Singleton {
 		repeat: true
 		running: (root.activePlayer?.isPlaying ?? false) && !(root.activePlayer?.dbusName ?? "").includes("inir")
 		onTriggered: {
-			if (positionProbe.running || !root.activePlayer) return
+			if (!root.activePlayer) return
+			// qs-rs reads Position itself (one D-Bus Get, no process); busctl is for Quickshell.
+			if (SystemInfo.runtimeHas(["mpris-sync-position"])) { root.activePlayer.syncPosition(); return }
+			if (positionProbe.running) return
 			positionProbe.player = root.activePlayer
 			positionProbe.running = true
 		}
@@ -1611,9 +1616,20 @@ Singleton {
 		}
 	}
 
+	function stepPlayer(step: int): bool {
+		const list = selectablePlayers;
+		if (list.length < 2 || step === 0) return false;
+		const i = Math.max(0, list.indexOf(activePlayer));
+		const target = list[((i + step) % list.length + list.length) % list.length];
+		if (!target || target === activePlayer) return false;
+		__reverse = step < 0;
+		trackedPlayer = target;
+		_manualPlayerSelection = true;
+		return true;
+	}
+
 	function setActivePlayer(player: MprisPlayer): void {
-		// Only allow players that survived filtering
-		const filtered = (displayPlayers?.length ?? 0) > 0 ? displayPlayers : players;
+		const filtered = selectablePlayers;
 		let targetPlayer = player;
 		if (!targetPlayer || !filtered.includes(targetPlayer)) {
 			targetPlayer = filtered[0] ?? null;
@@ -1718,16 +1734,14 @@ Singleton {
 		}
 		/// Hand the controls to another player: `next`, `prev`, or part of its name (`spotify`, `firefox`)
 		function select(which: string): string {
-			const list = (root.displayPlayers?.length ?? 0) > 0 ? root.displayPlayers : root.players;
+			const list = root.selectablePlayers;
 			if (list.length === 0) return "no players";
 			const key = (which ?? "").toLowerCase();
-			let target = null;
 			if (key === "next" || key === "prev") {
-				const i = Math.max(0, list.indexOf(root.activePlayer));
-				target = list[(i + (key === "next" ? 1 : list.length - 1)) % list.length];
-			} else {
-				target = list.find(p => (p.dbusName ?? "").toLowerCase().includes(key) || (p.identity ?? "").toLowerCase().includes(key)) ?? null;
+				root.stepPlayer(key === "next" ? 1 : -1);
+				return root.activePlayer?.dbusName ?? "";
 			}
+			const target = list.find(p => (p.dbusName ?? "").toLowerCase().includes(key) || (p.identity ?? "").toLowerCase().includes(key)) ?? null;
 			if (!target) return `no player matches "${which}"`;
 			root.setActivePlayer(target);
 			return root.activePlayer?.dbusName ?? "";

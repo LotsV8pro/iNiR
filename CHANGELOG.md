@@ -5,6 +5,128 @@ All notable changes to iNiR will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-05
+
+### Added
+
+#### Families
+
+- Added NiHiL, a fourth family with a glass bar that can float or sit flush on any edge. Its dashboard opens beside the bar and holds Apps, Control, Today, Media, Focus, Clipboard and Wallpapers. NiHiL has its own Settings, dock, lock screen, power selector and four starting layouts.
+- The welcome wizard offers NiHiL and lets you choose its bar edge and style.
+- Added in-place bar arranging to iRiS. In Customize, tap a piece to add or remove it and drag it along the bar to move it.
+- Added an iRiS bar piece with upload and download rates.
+- Added a visualizer behind the full-width iRiS bar.
+- Added a per-widget toolbar to Waffle's desktop Edit Mode with size, background, options, lock and put back.
+- Added an edge light around glass surfaces in Material under Settings › Effects › Edge light.
+- Material can frost the wallpaper behind desktop widgets.
+- Added reset controls for individual settings in Material and iRiS, including lists.
+- Added a Framed layout to Material.
+- Added a retractable notch dock to Material.
+- Added a vertical M3 bar to Material.
+- Added notification banner positions to iRiS.
+- Added auto-hide for iRiS bubbles. They stay visible on empty workspaces ([inir-hub#10](https://github.com/snowarch/inir-hub/issues/10)).
+- Added per-display widget placement in the iRiS gallery ([inir-hub#9](https://github.com/snowarch/inir-hub/issues/9)).
+- Added an interactive keyboard and shortcut editor to iRiS Settings on Niri and Umbriel.
+- Added synced lyrics to the Material and Waffle lock screens. Off by default ([#307](https://github.com/snowarch/iNiR/issues/307)).
+- Added a Waffle login theme.
+- The Automatic setting selects the login theme for the active family ([#333](https://github.com/snowarch/iNiR/issues/333)).
+
+#### Desktop and Settings
+
+- Added a shared Edit Mode panel in Material and iRiS. Arrange bars, docks and widgets in place, preview wallpapers and undo changes before applying them.
+- Added the Liquid surface style alongside Solid and Glass in Material, iRiS and Waffle.
+- Added Network, Storage, Workspaces, Countdown and poster clock widgets. The Workspaces widget requires Niri.
+- Added per-app window rules to Material and iRiS Settings on Niri and Umbriel.
+- Added live VRR and HDR capability information to display settings.
+- Brightness controls follow the monitor on supported displays.
+- Added a welcome wizard on first login.
+- Added a rest screen after two minutes of idle time. You can turn it off in Settings.
+- Added six sound packs and per-event sound selection. Custom packs can be installed in `~/.local/share/inir/sounds`.
+- Added a shared wallpaper browser with folders, pinned locations, history and Wallhaven safe search.
+- Added focused-window and focused-display capture to the screenshot tool.
+- Added a scroll-wheel shortcut to adjust the Pomodoro duration while the timer is idle.
+- Added the option to swap accent and tertiary colors in Material, iRiS and Waffle.
+
+#### Installation and compositors
+
+- Added experimental Hyprland support for 0.55 or newer with Lua configuration. Includes compositor settings in Material, iRiS and Waffle. Tested in a 0.57 nest; first login without an existing Hyprland configuration is not yet verified on real hardware ([#344](https://github.com/snowarch/iNiR/issues/344), [setup and limitations](https://inir.space/docs/compositors/#hyprland)).
+- Added AerynOS installation and updates through `moss`. Setup builds dependencies that AerynOS does not package yet.
+- Added Umbriel and its screen-sharing portal to setup on Debian trixie and sid, Ubuntu 26.04 and 26.10, and Void. Setup builds both on Void and AerynOS.
+- Added `inir channel` to switch between stable and prerelease. `inir rollback` can undo the switch.
+- The Hub catalogue follows the selected channel.
+- Added iNiR Files to setup and updates. It includes tabs, Open as Administrator, LocalSend and a file chooser for other apps ([inir-files v0.2.1](https://github.com/snowarch/inir-files/releases/tag/v0.2.1)).
+
+#### Hub
+
+- Added InirConnect, Video Editor, rmpc, Display Projection, Ink Notes and Presets ([inir-hub#23](https://github.com/snowarch/inir-hub/pull/23), [inir-hub#32](https://github.com/snowarch/inir-hub/pull/32), [inir-hub#39](https://github.com/snowarch/inir-hub/pull/39), [inir-hub#41](https://github.com/snowarch/inir-hub/pull/41), [inir-hub#47](https://github.com/snowarch/inir-hub/pull/47), [inir-hub#49](https://github.com/snowarch/inir-hub/pull/49)).
+- Added Vinyl Player, Image Wheel and Dev Stats ([inir-hub#52](https://github.com/snowarch/inir-hub/pull/52), [inir-hub#53](https://github.com/snowarch/inir-hub/pull/53), [inir-hub#28](https://github.com/snowarch/inir-hub/pull/28)).
+- Added InirCam for RTSP and ONVIF cameras, with a desktop card, NVR import and a camera list ([inir-hub#7](https://github.com/snowarch/inir-hub/pull/7), [inir-hub#26](https://github.com/snowarch/inir-hub/pull/26), [inir-hub#35](https://github.com/snowarch/inir-hub/pull/35), [inir-hub#38](https://github.com/snowarch/inir-hub/pull/38)).
+- Added custom sources, subtitle selection, watch history, upcoming episodes and Classic, Folio and Prism layouts to Media Corner ([inir-hub#14](https://github.com/snowarch/inir-hub/pull/14), [inir-hub#18](https://github.com/snowarch/inir-hub/pull/18), [inir-hub#19](https://github.com/snowarch/inir-hub/pull/19), [inir-hub#20](https://github.com/snowarch/inir-hub/pull/20), [inir-hub#21](https://github.com/snowarch/inir-hub/pull/21)).
+
+### Changed
+
+- Waffle's Start menu shows open apps, pins and an alphabetical app list.
+- Waffle's taskbar floats by default.
+- Waffle Settings now has an address bar with the path, history and search. Each group opens on a grid of its pages.
+- Updated Waffle's Action Center, notifications, volume and brightness popups, power menu, Task View, Alt+Tab, clipboard, widgets and lock screen.
+- Reorganized iRiS Prism Settings into pages with live previews and a sidebar index. Moved bubble and surface options to their own pages, and made the sidebar sections consistent with Classic and Folio.
+- Removed the Low and Deep Island Rise options from the iRiS shelf. The Island sits flush with the shelf, and existing settings move to that look.
+- Clicking a notification now runs its default action, opens its app window or launches the app, in that order. Notifications use the sending app's icon.
+- Now Playing and media cards let you switch players.
+- Lyrics adapt to the available space.
+- Desktop widget faces now share opacity and dimming controls.
+- Desktop widgets can use a face from another installed family.
+- Settings can open inside the shell.
+- Panels and popups load on first use.
+- The runtime uses fewer threads ([qs-rs v0.1.14](https://github.com/snowarch/qs-rs/releases/tag/v0.1.14)).
+- Reduced wallpaper decoding and JPEG thumbnail generation work ([inir-accel v0.1.4](https://github.com/snowarch/inir-accel/releases/tag/v0.1.4)).
+- Material's resource readouts and iRiS system meters pause sampling when covered by a fullscreen window.
+- The family picker now lists all installed families.
+- App theming now applies fonts, sizes and corners as well as colors where supported.
+- OpenCode Zen and Cerebras now require a user-provided key. Their previous keyless setup no longer works.
+- The Hub now installs only the families and items you select. The first update from 3.0.0 through 3.1.1 removes inactive components and designs, including ones you might have installed yourself. Saved settings are kept if you reinstall them.
+
+### Fixed
+
+- Fixed shell panels keeping keyboard focus when a system password prompt opened ([#336](https://github.com/snowarch/iNiR/issues/336)).
+- Fixed wallpaper selections being lost when the wallpaper service stopped responding, and paths containing `#`, `%` or `?` failing to open.
+- Fixed the wallpaper changing when entering Game Mode or leaving fullscreen.
+- Fixed Game Mode not restoring your Niri animation settings.
+- Fixed panels, bars and the Island staying hidden after reloading under a fullscreen window.
+- Fixed open panels and family watchers sticking around after switching families.
+- Fixed Escape leaving iRiS overlays open or Waffle panels holding keyboard focus after closing.
+- Fixed gaps in the area that reveals the hidden iRiS Island ([inir-hub#12](https://github.com/snowarch/inir-hub/issues/12), [inir-hub#13](https://github.com/snowarch/inir-hub/issues/13)).
+- Fixed the iRiS Island hiding while its tray menu was open ([#343](https://github.com/snowarch/iNiR/issues/343)).
+- Fixed the iRiS Island page growing from the screen edge in a floating shelf.
+- Clicking beside the iRiS Island page closes it.
+- Fixed Waffle's quick settings resizing on their last page.
+- Fixed Waffle's Notification Center leaving an empty panel when the calendar was collapsed.
+- Fixed widgets losing their assigned display when another widget was toggled ([#332](https://github.com/snowarch/iNiR/pull/332)).
+- Fixed flicker when entering widget Edit Mode.
+- Fixed Umbriel display settings not identifying per-display window sizes. Vertically stacked workspaces now show height instead of width.
+- Fixed missing SDDM assets on NixOS ([#341](https://github.com/snowarch/iNiR/pull/341)).
+- Fixed a Home Manager module conflict on NixOS ([#341](https://github.com/snowarch/iNiR/pull/341)).
+- Nix packages include the pinned parts unless overridden.
+- Fixed Qt apps ignoring the selected palette and some apps being themed with their switches off ([#309](https://github.com/snowarch/iNiR/pull/309)).
+- Fixed tray menus failing to open when one tray app did not respond ([qs-rs#2](https://github.com/snowarch/qs-rs/pull/2), [qs-rs#1](https://github.com/snowarch/qs-rs/issues/1)).
+- Fixed shell commands interpreting text from sources such as clipboard entries and wallpaper filenames instead of passing it as data.
+- Fixed missing setup dependencies on Debian, Ubuntu, Fedora, AerynOS and Void. Setup now reports a failed iNiR Files installation instead of continuing as if it succeeded.
+- Fixed search not finding accented names when typed without accents.
+- Fixed OpenCode Go models failing with HTTP 400 `MissingSessionID` in the AI chat ([#346](https://github.com/snowarch/iNiR/pull/346)).
+- Fixed untranslated Settings strings, shortcut labels, and day and month names.
+- Completed the Greenlandic translation.
+- Corrected the Japanese label for perceived temperature ([#345](https://github.com/snowarch/iNiR/pull/345)).
+- The shortcut sheet now uses the same key names as Settings.
+
+### Issues / PRs
+
+- Fixed [#307](https://github.com/snowarch/iNiR/issues/307), [#333](https://github.com/snowarch/iNiR/issues/333), [#336](https://github.com/snowarch/iNiR/issues/336), [#343](https://github.com/snowarch/iNiR/issues/343), [inir-hub#12](https://github.com/snowarch/inir-hub/issues/12) and [inir-hub#13](https://github.com/snowarch/inir-hub/issues/13).
+- Parts: [qs-rs v0.1.15](https://github.com/snowarch/qs-rs/releases/tag/v0.1.15), [inir-accel v0.1.6](https://github.com/snowarch/inir-accel/releases/tag/v0.1.6), [inir-cli v0.2.22](https://github.com/snowarch/inir-cli/releases/tag/v0.2.22) and [inir-files v0.2.2](https://github.com/snowarch/inir-files/releases/tag/v0.2.2). Family changes require the corresponding [Hub](https://inir.space/hub) updates.
+
+### Contributors
+
+Thanks to [@Turxx](https://github.com/Turxx), [@NVitschDEV](https://github.com/NVitschDEV), [@ReLyf47](https://github.com/ReLyf47), [@tempestian](https://github.com/tempestian), [@jturbide](https://github.com/jturbide), [@Xar0P](https://github.com/Xar0P), [@Akemastico](https://github.com/Akemastico) [@T4ko0522](https://github.com/T4ko0522) and [@erguxx](https://github.com/erguxx) for reports and fixes; to [@LATAR-web](https://github.com/LATAR-web), [@Nachtasyl](https://github.com/Nachtasyl), [@Imperiumjervi](https://github.com/Imperiumjervi), [@kaz-py](https://github.com/kaz-py), [@lukatedev](https://github.com/lukatedev), [@Neim87](https://github.com/Neim87) and [@yukazakiri](https://github.com/yukazakiri) for Hub contributions; and to Raell Tech for [feedback on Umbriel and iRiS Settings](https://www.youtube.com/watch?v=dMohbClsK8Q).
+
 ## [3.1.1] - 2026-11-13
 
 Floating tools rebuilt as a bench with a clock, a timer and your network, live windows and pins on Umbriel, pickers in your own colours, and an update that undoes itself whole when the new version won't start.

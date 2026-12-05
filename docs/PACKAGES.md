@@ -2,7 +2,7 @@
 
 The installer installs everything listed here. Use it to see what a feature needs, or what is missing when something stops working.
 
-Some fonts come with iNiR itself, on every distro: Geist and Geist Mono (iRiS), Inter, Archivo, Google Sans Flex, Montserrat and Rubik. They live in `assets/fonts` and the shell links them into `~/.local/share/fonts/inir`, so no package is needed.
+Some fonts come with iNiR itself, on every distro: Inter, Google Sans Flex, Montserrat and Rubik. They live in `assets/fonts` and the shell links them into `~/.local/share/fonts/inir`, so no package is needed.
 
 Power profiles come from `power-profiles-daemon` (`tuned-ppd` on Fedora), installed and turned on unless TLP, tuned,
 auto-cpufreq or system76-power already manages power.
@@ -51,6 +51,27 @@ Void uses XBPS packages for the same profiles. These names differ from Arch:
 Packages with no XBPS version come from pinned upstream sources: ydotool, Cloudflare WARP, adw-gtk3, WhiteSur, Capitaine, Darkly, some UI fonts and the vertical OCR models. Mission Center comes from Flathub.
 
 Package search, install and remove run through XBPS in the left sidebar's Software view.
+
+## AerynOS
+
+AerynOS uses moss packages for the same profiles. These names differ from Arch:
+
+| Capability | AerynOS package |
+|---|---|
+| Qt 6 compatibility | `qt6-5compat` |
+| Clipboard | `wl-clipboard-rs` |
+| Kirigami, syntax highlighting | `kf6-kirigami`, `kf6-syntax-highlighting` |
+| KDE config | `kf6-kconfig`, `plasma-integration` |
+| Network | `networkmanager`, `nm-connection-editor` |
+| ImageMagick | `imagemagick` |
+| Calculator | `qalculate` |
+| OCR | `tesseract` with its `tesseract-langpack-*` packages |
+| Emoji font | `font-noto-emoji` |
+| Graphics drivers for Niri | `mesa-dri-drivers`, `mesa-libegl`, `mesa-libgl` (moss doesn't pull them in with Niri) |
+
+Packages with no moss version go to `~/.local` from pinned upstream releases or sources: cliphist, gum, gowall, hyprpicker, swappy, Blueman, SongRec, Darkly and translate-shell. Mission Center comes from Flathub.
+
+Package search, install and remove run through moss in the left sidebar's Software view, and the update count reads `moss pkg list --sync`.
 
 ## Optional
 

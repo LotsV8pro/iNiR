@@ -20,6 +20,8 @@ if ! command -v jq &>/dev/null; then
     echo "[switchwall.sh] Missing required dependency: jq"
     if command -v xbps-install >/dev/null 2>&1; then
         echo "  Void: sudo xbps-install -S jq"
+    elif command -v moss >/dev/null 2>&1; then
+        echo "  AerynOS: sudo moss pkg add jq"
     elif command -v pacman >/dev/null 2>&1; then
         echo "  Arch: sudo pacman -S jq"
     else
@@ -113,8 +115,8 @@ check_and_prompt_upscale() {
             img_width=$min_width_desired
             img_height=$min_height_desired
         else
-            img_width=$(identify -format "%w" "$img" 2>/dev/null)
-            img_height=$(identify -format "%h" "$img" 2>/dev/null)
+            read -r img_width img_height <<< "$(identify -format "%w %h" "${img}[0]" 2>/dev/null)"
+            [[ "$img_width" =~ ^[0-9]+$ && "$img_height" =~ ^[0-9]+$ ]] || return
         fi
         if [[ "$img_width" -lt "$min_width_desired" || "$img_height" -lt "$min_height_desired" ]]; then
             action=$(notify_action "Upscale?" \
@@ -410,6 +412,17 @@ switch() {
                         "Missing dependency: ffmpeg (needed for thumbnail generation)")
                     if [[ "$action" == "install_void" ]]; then
                         kitty -1 sudo xbps-install -S ffmpeg
+                    fi
+                elif command -v moss >/dev/null 2>&1; then
+                    echo "AerynOS: sudo moss pkg add ffmpeg"
+                    action=$(notify_action \
+                        -a "Wallpaper switcher" \
+                        -c "im.error" \
+                        -A "install_aerynos=Install (AerynOS)" \
+                        "Can't switch to video wallpaper" \
+                        "Missing dependency: ffmpeg (needed for thumbnail generation)")
+                    if [[ "$action" == "install_aerynos" ]]; then
+                        kitty -1 sudo moss pkg add ffmpeg
                     fi
                 elif command -v pacman >/dev/null 2>&1; then
                     echo "Arch: sudo pacman -S ffmpeg"

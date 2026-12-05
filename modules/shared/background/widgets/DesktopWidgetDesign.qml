@@ -33,7 +33,8 @@ QtObject {
         { label: "Individual", value: "individual", icon: "widgets" },
         { label: "iNstrument", value: "instrument", icon: "avg_pace" },
         { label: "Readout", value: "readout", icon: "view_agenda" }
-    ]
+    ].concat(root.faceDesigns.filter(face => face.family && face.family !== Plugins.active && Plugins.has(face.family))
+        .map(face => ({ label: face.label, value: face.value, icon: face.glyph })))
     readonly property var instruments: ({
         clock: { style: "instrument" }, weather: { style: "dial" },
         systemMonitor: { displayMode: "instrument" }, battery: { displayMode: "instrument" },
@@ -54,16 +55,17 @@ QtObject {
         todo: { style: "instrument", instrumentRules: false }
     })
 
-    // Other designs the family's own faces draw (`faces` in `widgetDesign`: value, label, glyph, part, ignores): each
-    // lists its faces as parts `<part>.<face>`; a widget it has no face for keeps the family's face. `ignores` names
-    // the widget keys it draws its own way, whose rows hide while it draws.
+    // Other designs the family's own faces draw (`faces` in `widgetDesign`: value, label, glyph, part, ignores, family):
+    // each lists its faces as parts `<part>.<face>`; a widget it has no face for keeps the family's face. `ignores` names
+    // the widget keys it draws its own way, whose rows hide while it draws. `family`: the installed family whose parts
+    // draw it, when the family wears another one's faces (the active family by default).
     readonly property var faceDesigns: Array.from(root.spec.faces ?? [])
     function faceDesignOf(design: string): var { return root.faceDesigns.find(entry => entry.value === design) ?? null }
     function partOf(widget: string, design: string): string {
         const entry = root.faceDesignOf(design)
         const face = DesktopWidgetRegistry.entry(widget)?.face ?? ""
         if (!entry) return ""
-        return face.length > 0 ? Plugins.part(Plugins.active, entry.part + "." + face) : DesktopWidgetRegistry.customFace(widget, design)
+        return face.length > 0 ? Plugins.part(entry.family ?? Plugins.active, entry.part + "." + face) : DesktopWidgetRegistry.customFace(widget, design)
     }
     function drawsIn(widget: string, design: string): bool { return root.partOf(widget, design).length > 0 }
 
@@ -77,12 +79,16 @@ QtObject {
     // What one widget draws: `face` is the family's face, `design` the overlay on the base drawing, `wear` which of the
     // family's face designs draws it, `fallback` when the chosen design has nothing for this widget.
     function resolve(widget: string, own: string, hasFace: bool): var {
-        const design = root.spec.choices.includes(own) ? own : root.shared
+        const requested = own === "material" ? root.spec.plain : own
+        const design = root.spec.choices.includes(requested) ? requested : root.shared
         const overlaid = ["instrument", "readout"].includes(design)
         if (overlaid && !root.supports(widget) && hasFace) return { face: true, design: "individual", wear: root.faceDesign, fallback: true }
-        const faced = root.faceDesign.length > 0 && (design === root.faceDesign || root.faceDesignOf(design) !== null)
-        const wear = !faced ? "" : design === root.faceDesign || root.drawsIn(widget, design) ? design : root.faceDesign
-        return { face: faced, design: overlaid ? design : "individual", wear: wear, fallback: faced && wear !== design }
+        const alternative = root.faceDesignOf(design) !== null
+        const available = alternative && root.drawsIn(widget, design)
+        const faced = available || (hasFace && root.faceDesign.length > 0 && (design === root.faceDesign || alternative))
+        const wear = faced ? (available ? design : root.faceDesign) : ""
+        return { face: faced, design: overlaid && root.supports(widget) ? design : "individual", wear,
+            fallback: (design === root.faceDesign || alternative) ? wear !== design : overlaid && !root.supports(widget) }
     }
 
     // Every place a widget keeps its own value for these keys: its entry, and each screen's.
@@ -150,6 +156,7 @@ QtObject {
         // Trying designs one after another keeps the first snapshot: undo returns to the looks from
         // before the first change, not to the previous try.
         if (changed && (cleared.length > 0 || !root.canUndo)) updates["background.widgets.designUndo"] = undo
+        DesktopEditHistory.trackBasePaths(Object.keys(updates))
         Config.setNestedValues(updates)
         return name
     }
@@ -173,6 +180,7 @@ QtObject {
         }
         if (touchedRecords) updates["background.widgets.outputOverrides"] = records
         updates["background.widgets.designUndo"] = []
+        DesktopEditHistory.trackBasePaths(Object.keys(updates))
         Config.setNestedValues(updates)
         return "undone"
     }

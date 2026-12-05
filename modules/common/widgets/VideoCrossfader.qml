@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import qs.modules.common
+import qs.modules.common.functions
 import qs.services
 import QtQuick
 import QtMultimedia
@@ -20,6 +21,21 @@ Item {
     id: root
 
     property string source: ""
+    // Left for a picture, its last frame stays on top this long, for the picture to arrive underneath, then fades.
+    property int linger: 0
+    property bool fastPreview: false
+    property bool releaseOnCover: false
+    property bool coverReady: false
+    property string _previewMedia: ""
+    onCoverReadyChanged: if (root.releaseOnCover && root.coverReady && !root.source && lingering.running) {
+        lingering.stop()
+        released.restart()
+    }
+    property string _last: ""
+    property string _left: ""
+    readonly property string media: root.source || root._left
+    // Whether it has something to show: a holder fades it in and out on this.
+    readonly property bool presents: root.source ? root.covers : lingering.running
     // Decoded no taller than this in device pixels; -1 follows the item's own height, 0 plays the file as it is.
     property int decodeHeight: -1
     readonly property int _decodeHeight: root.decodeHeight >= 0 ? root.decodeHeight
@@ -30,8 +46,10 @@ Item {
     property bool reportFrames: false
     signal frameShown()
     // An auto-sized player waits for its size instead of opening the full file first.
-    readonly property string playbackSource: !root.source || (root.decodeHeight < 0 && root.height <= 0) ? ""
-        : Wallpapers.videoPlaybackPath(root.source, root._decodeHeight, root.decodeFps)
+    readonly property string optimizedSource: !root.media || (root.fastPreview && root._previewMedia === root.media) || (root.decodeHeight < 0 && root.height <= 0) ? ""
+        : Wallpapers.videoPlaybackPath(root.media, root._decodeHeight, root.decodeFps)
+    readonly property string playbackSource: root._previewMedia === root.media && root.media.length > 0
+        ? (root.optimizedSource || root.media) : root.optimizedSource
     property int fillMode: VideoOutput.PreserveAspectCrop
     property bool shouldPlay: true
     property bool enableTransitions: true
@@ -52,18 +70,21 @@ Item {
     property real _blend: 1
     property double _swapAt: 0
 
+    // The file to play and which take of it: a video replaced under the same name opens again.
+    readonly property string _wanted: {
+        const revision = Wallpapers.fileRevisions[FileUtils.trimFileProtocol(root.media)] ?? 0
+        return !root.playbackSource || revision === 0 ? root.playbackSource : root.playbackSource + "\n" + revision
+    }
     property int activeSlot: 0
     property string _loadingSource: ""
+    // The file itself would not play: its still shows instead.
+    property string _unplayable: ""
+    property bool _loopCut: false
     property bool _slotAHasFrame: false
     property bool _slotBHasFrame: false
     readonly property bool hasFrame: root.activeSlot === 0
         ? root._slotAHasFrame : root._slotBHasFrame
-
-    function _normalized(path: string): string {
-        const value = String(path ?? "")
-        if (!value) return ""
-        return value.startsWith("file://") ? value : ("file://" + value)
-    }
+    readonly property bool covers: root.hasFrame || poster.status === Image.Ready
 
     function _activePlayer(): var { return root.activeSlot === 0 ? playerA : playerB }
     // Where the clip on screen is, in milliseconds. A still is only the clip's first frame; anything that wants the
@@ -78,9 +99,37 @@ Item {
     // real height), and applying each step opened the full video only to cancel it ("Immediate exit requested",
     // "moov atom not found" on every start). One turn later it runs once with the settled value. A timer dies with
     // the player; a Qt.callLater outlived it when a short-lived view (the session screen) closed and threw a TypeError.
-    onPlaybackSourceChanged: applySource.restart()
+    on_WantedChanged: {
+        root._unplayable = ""
+        applySource.restart()
+    }
+    onSourceChanged: {
+        root._loopCut = false
+        if (root.source) {
+            root._previewMedia = root.fastPreview ? root.source : ""
+            lingering.stop()
+            released.stop()
+            root._left = ""
+            root._last = root.source
+        } else if (root.linger > 0 && root.hasFrame) {
+            root._left = root._last
+            lingering.restart()
+        }
+        applySource.restart()
+    }
     Component.onCompleted: applySource.restart()
     onShouldPlayChanged: root._syncPlayback()
+
+    Timer {
+        id: lingering
+        interval: root.releaseOnCover ? Math.max(root.linger, 1800) : root.linger
+        onTriggered: released.restart()
+    }
+    Timer {
+        id: released
+        interval: Appearance.animation.elementMoveFast.duration + 60
+        onTriggered: root._left = ""
+    }
 
     Timer {
         id: applySource
@@ -96,25 +145,31 @@ Item {
     function _cancelPendingLoad(): void {
         if (!root._loadingSource) return
         const pending = root._inactivePlayer()
-        if (String(pending.source) === root._loadingSource)
-            pending.source = ""
+        if (pending.entry === root._loadingSource)
+            pending.entry = ""
         root._loadingSource = ""
     }
 
     function _applySource(): void {
-        const next = root._normalized(root.playbackSource)
+        const next = root._wanted
         root._relapping = false
+        if (!root.media || root._unplayable === root.media) {
+            root._cancelPendingLoad()
+            playerA.entry = ""
+            playerB.entry = ""
+            return
+        }
+
+        // The file to play is still being looked up: what shows keeps showing.
         if (!next) {
             root._cancelPendingLoad()
-            playerA.source = ""
-            playerB.source = ""
             return
         }
 
         const active = root._activePlayer()
 
         // Already showing it: drop any pending load rather than letting it land.
-        if (next === String(active.source) && String(active.source) !== "") {
+        if (next === active.entry) {
             root._cancelPendingLoad()
             root._syncPlayback()
             return
@@ -122,9 +177,9 @@ Item {
 
         // No transition wanted, or nothing to fade from: use the visible slot
         // directly and never hold a second decoder.
-        if (!String(active.source) || root.effectiveDuration <= 0) {
+        if (!active.entry || !root.hasFrame || root.effectiveDuration <= 0) {
             root._cancelPendingLoad()
-            active.source = next
+            active.show(next)
             root._syncPlayback()
             return
         }
@@ -133,17 +188,62 @@ Item {
         // fade never reveals a black or half-buffered surface.
         root._cancelPendingLoad()
         root._loadingSource = next
-        root._inactivePlayer().source = next
+        root._inactivePlayer().show(next)
         root._syncPlayback()
+    }
+
+    // A slot's file would not open or gave no frame. A smaller copy falls back to the file itself; a loop's second
+    // take leaves the first one playing; the file itself leaves its still.
+    function _slotFailed(player: var): void {
+        const failed = player.entry
+        if (!failed) return
+        if (root._relapping && player !== root._activePlayer()) {
+            root._loopCut = true
+            root._relapping = false
+            root._cancelPendingLoad()
+            return
+        }
+        player.entry = ""
+        if (root._loadingSource === failed) root._loadingSource = ""
+        if (failed !== root._wanted) return
+        const path = FileUtils.trimFileProtocol(root.media)
+        if (failed.split("\n")[0] !== path)
+            Wallpapers.videoPlaybackFailed(path, root._decodeHeight, root.decodeFps)
+        else
+            root._unplayable = root.media
+        applySource.restart()
+    }
+
+    Timer {
+        id: stall
+        interval: 8000
+        onTriggered: {
+            const waiting = root._loadingSource ? root._inactivePlayer() : root._activePlayer()
+            if (!(waiting === playerA ? root._slotAHasFrame : root._slotBHasFrame)) root._slotFailed(waiting)
+        }
+    }
+
+    // Deferred: a player is not given another file from inside its own error.
+    property var _failing: null
+    Timer {
+        id: failed
+        property string entry: ""
+        interval: 0
+        onTriggered: if (root._failing?.entry === entry) root._slotFailed(root._failing)
+    }
+    function _playerError(player: var): void {
+        root._failing = player
+        failed.entry = player.entry
+        failed.restart()
     }
 
     // The end is near: the same file opens in the hidden slot, and the usual swap blends into it.
     function _relap(): void {
         const active = root._activePlayer()
-        if (root._loadingSource || !String(active.source)) return
+        if (root._loadingSource || !active.entry) return
         root._relapping = true
-        root._loadingSource = String(active.source)
-        root._inactivePlayer().source = root._loadingSource
+        root._loadingSource = active.entry
+        root._inactivePlayer().show(root._loadingSource)
         root._syncPlayback()
     }
 
@@ -151,7 +251,7 @@ Item {
     Timer {
         interval: 500
         repeat: true
-        running: root.seamlessLoop && root.shouldPlay && root.loopBlend > 0 && root.hasFrame && root.visible
+        running: root.seamlessLoop && !root._loopCut && root.shouldPlay && root.loopBlend > 0 && root.hasFrame && root.visible
         onTriggered: {
             const active = root._activePlayer()
             if (active.duration < 6000 || root._loadingSource || cleanupTimer.running) return
@@ -160,8 +260,8 @@ Item {
     }
 
     // Called by a slot once it can actually show a frame.
-    function _slotReady(slotIndex: int, slotSource: string): void {
-        if (!root._loadingSource || String(slotSource) !== root._loadingSource)
+    function _slotReady(slotIndex: int, entry: string): void {
+        if (!root._loadingSource || entry !== root._loadingSource)
             return
         if (slotIndex === root.activeSlot)
             return
@@ -174,12 +274,13 @@ Item {
     }
 
     function _handleFrame(slotIndex: int, player: var): void {
+        if (!root.hasFrame) posterHold.restart()
         if (slotIndex === 0)
             root._slotAHasFrame = true
         else
             root._slotBHasFrame = true
 
-        root._slotReady(slotIndex, player.source)
+        root._slotReady(slotIndex, player.entry)
 
         // A paused wallpaper still needs one decoded frame. Prime the pipeline,
         // then stop on that first frame instead of leaving a black surface.
@@ -194,7 +295,7 @@ Item {
         // The outgoing slot keeps playing through the fade. When playback is
         // suspended, a slot without a frame is briefly played only to prime it.
         for (const player of [playerA, playerB]) {
-            if (!String(player.source)) continue
+            if (!player.entry) continue
             const hasFrame = player === playerA
                 ? root._slotAHasFrame : root._slotBHasFrame
             // Pause in place: a covered wallpaper resumes where it was, not from the start.
@@ -211,20 +312,38 @@ Item {
         interval: Math.max(root._fade, 1) + 80
         onTriggered: {
             const stale = root._inactivePlayer()
-            if (root._loadingSource && String(stale.source) === root._loadingSource)
+            if (root._loadingSource && stale.entry === root._loadingSource)
                 return
             root._blend = 1
-            stale.source = ""
+            stale.entry = ""
             root._relapping = false
         }
+    }
+
+    // Until a frame plays, the video's still: opening the file shows the picture, not a hole in the desktop.
+    Timer {
+        id: posterHold
+        interval: Math.max(root._fade, 1) + 120
+    }
+    Image {
+        id: poster
+        anchors.fill: parent
+        visible: source.toString().length > 0
+        source: root.media !== "" && (!root.hasFrame || posterHold.running) ? Wallpapers.stillUrlFor(root.media) : ""
+        sourceSize: Qt.size(Math.ceil(root.width * (root.Window.window?.devicePixelRatio ?? 1)),
+            Math.ceil(root.height * (root.Window.window?.devicePixelRatio ?? 1)))
+        fillMode: root.fillMode
+        asynchronous: true
+        cache: false
     }
 
     VideoOutput {
         id: outputA
         anchors.fill: parent
+        endOfStreamPolicy: root.releaseOnCover ? VideoOutput.KeepLastFrame : VideoOutput.ClearOutput
         fillMode: root.fillMode
         visible: opacity > 0
-        opacity: root.activeSlot === 0 ? (root._paced ? root._blend : 1) : (root._paced ? 1 - root._blend : 0)
+        opacity: !root._slotAHasFrame ? 0 : root.activeSlot === 0 ? (root._paced ? root._blend : 1) : (root._paced ? 1 - root._blend : 0)
         Behavior on opacity {
             enabled: Appearance.animationsEnabled && !root._paced
             NumberAnimation {
@@ -238,9 +357,10 @@ Item {
     VideoOutput {
         id: outputB
         anchors.fill: parent
+        endOfStreamPolicy: root.releaseOnCover ? VideoOutput.KeepLastFrame : VideoOutput.ClearOutput
         fillMode: root.fillMode
         visible: opacity > 0
-        opacity: root.activeSlot === 1 ? (root._paced ? root._blend : 1) : (root._paced ? 1 - root._blend : 0)
+        opacity: !root._slotBHasFrame ? 0 : root.activeSlot === 1 ? (root._paced ? root._blend : 1) : (root._paced ? 1 - root._blend : 0)
         Behavior on opacity {
             enabled: Appearance.animationsEnabled && !root._paced
             NumberAnimation {
@@ -284,8 +404,16 @@ Item {
     // No audioOutput is assigned, so wallpapers stay silent.
     MediaPlayer {
         id: playerA
+        property string entry: ""
+        source: FileUtils.fileUrl(entry.split("\n")[0])
+        function show(next: string): void {
+            if (entry !== next && entry.split("\n")[0] === next.split("\n")[0]) entry = ""
+            entry = next
+            stall.restart()
+        }
         videoOutput: outputA
         loops: MediaPlayer.Infinite
+        onErrorOccurred: root._playerError(playerA)
         onSourceChanged: {
             root._slotAHasFrame = false
             root._syncPlayback()
@@ -294,8 +422,16 @@ Item {
 
     MediaPlayer {
         id: playerB
+        property string entry: ""
+        source: FileUtils.fileUrl(entry.split("\n")[0])
+        function show(next: string): void {
+            if (entry !== next && entry.split("\n")[0] === next.split("\n")[0]) entry = ""
+            entry = next
+            stall.restart()
+        }
         videoOutput: outputB
         loops: MediaPlayer.Infinite
+        onErrorOccurred: root._playerError(playerB)
         onSourceChanged: {
             root._slotBHasFrame = false
             root._syncPlayback()

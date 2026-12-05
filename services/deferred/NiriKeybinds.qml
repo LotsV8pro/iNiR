@@ -4,26 +4,34 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs
 import qs.services
+import "../HyprlandModel.js" as HyprlandModel
 import "../UmbrielModel.js" as UmbrielModel
+import "../UmbrielToml.js" as Toml
 
 /**
  * Keybinds for Niri compositor with iNiR shell.
  * Dynamically parses user's ~/.config/niri/config.kdl
  * Falls back to defaults if parsing fails.
  *
- * Under Umbriel the cheatsheet reads ~/.config/umbriel/config.d/70-binds.toml and
- * 90-user-extra.toml instead (read-only: Umbriel's keys are edited in its files).
+ * Under Umbriel it reads ~/.config/umbriel/config.d/70-binds.toml, 90-user-extra.toml and Settings'
+ * 95-settings.toml instead, in the same shape (UmbrielModel.bindListFrom). Under Rin it reads every file of
+ * ~/.config/rin/binds.d, as CompositorConfig reads them (rinBindFiles).
  *
- * Read/write support: setBind() and removeBind() write back
- * to the keybinds KDL file via inir-accel niri-config.
+ * Read/write support: setBind() and removeBind() write back to the keybinds KDL file via
+ * inir-accel niri-config under Niri, to Settings' own 95-settings.toml under Umbriel and Rin (CompositorConfig.bind).
+ *
+ * inir-accel words Niri's binds as UmbrielModel words Rin's and Umbriel's, so one catalog key serves all three. Its
+ * Niri-only words keep their keys through this line: "Niri overview", "Quit Niri", "Niri hotkey overlay",
+ * "Next window of this app", "Previous window of this app".
  */
 Singleton {
     id: root
 
     // ── Legacy cheatsheet model (inir-accel niri-keybinds) ────────────────
     property var keybinds: ({
-        children: defaultKeybinds
+        children: root.hyprland ? [] : defaultKeybinds
     })
 
     property bool loaded: false
@@ -50,8 +58,35 @@ Singleton {
 
     readonly property bool umbriel: CompositorService.isUmbriel
     readonly property string umbrielConfigDir: Quickshell.env("HOME") + "/.config/umbriel/config.d"
+    readonly property bool rin: CompositorService.isRin
+    readonly property bool hyprland: CompositorService.isHyprland
+    property bool _readingHyprlandBinds: false
+    // Keys that live in TOML files, Settings' own loading last: written through CompositorConfig.bind.
+    readonly property bool tomlBinds: root.umbriel || root.rin
 
     function reload(): void {
+        if (root.hyprland) {
+            if (root._readingHyprlandBinds)
+                return
+            root._readingHyprlandBinds = NiriService.readHyprlandBinds(text => {
+                root._readingHyprlandBinds = false
+                try {
+                    const binds = JSON.parse(text)
+                    if (!Array.isArray(binds))
+                        return
+                    root.keybinds = { children: HyprlandModel.bindsFrom(binds) }
+                    root.loaded = true
+                } catch (e) {
+                    console.warn("[NiriKeybinds] Could not read Hyprland binds:", e)
+                }
+            })
+            return
+        }
+        if (root.rin) {
+            CompositorConfig.readRinBinds()
+            if (CompositorConfig.rinBindsRead) root._readRinBinds()
+            return
+        }
         if (root.umbriel) {
             root._readUmbrielBinds()
             return
@@ -60,12 +95,95 @@ Singleton {
             return
         keybindParser.running = true
         enrichedBindsLoader.running = true
+        if (root.shippedBinds.length === 0 && !shippedBindsLoader.running) shippedBindsLoader.running = true
+    }
+
+    // Settings' own file is CompositorConfig's: its binds are read from the copy it keeps, so one written from the
+    // keyboard shows at once (watching the file never saw a first one: it did not exist yet).
+    function _settingsText(): string {
+        const own = CompositorConfig.own?.keybinds
+        return own ? Toml.stringify({ keybinds: own }, "") : ""
+    }
+    property string _settingsSeen: ""
+    Connections {
+        target: CompositorConfig
+        enabled: root.tomlBinds
+        function onRevisionChanged() {
+            if (root.umbriel && root._settingsText() !== root._settingsSeen) root._readUmbrielBinds()
+        }
+        function onRinBindFilesChanged() {
+            if (root.rin) root._readRinBinds()
+        }
+    }
+
+    // Rin's words where they name something else than Umbriel's.
+    readonly property var _rinNames: ({ "overview-toggle": "iNiR overview", "toggle-overview": "iNiR overview",
+        "quit": "Quit Rin", "session-quit": "Quit Rin", "window-switcher": "Next window", "window-switcher-back": "Previous window" })
+    // Rin's [binds] read as Umbriel's [keybinds]: the same lines, only the table's name differs.
+    function _rinText(text: string): string {
+        return String(text ?? "").replace(/^[ \t]*\[binds\][ \t]*$/gm, "[keybinds]").replace(/^[ \t]*\[binds\.(?=")/gm, "[keybinds.")
+    }
+    // The files under Settings' own: what a key goes back to.
+    property var _rinBelow: []
+    function _readRinBinds(): void {
+        const files = CompositorConfig.rinBindFiles ?? []
+        const below = files.filter(file => file.path !== CompositorConfig.rinBindsOwn).map(file => root._rinText(file.text))
+        // With no file Rin runs its own keys; the first change puts iNiR's in, so those are shown.
+        root._rinBelow = below.length > 0 ? below : [root._rinText(rinShippedBinds.text())]
+        const shown = files.length > 0 ? files.map(file => root._rinText(file.text)) : root._rinBelow
+        const list = UmbrielModel.bindListFrom(shown, root._rinNames)
+        root.allBinds = list.binds
+        root.enrichedCategories = list.categories
+        root.shippedBinds = UmbrielModel.bindListFrom(root._rinBelow, root._rinNames).binds
+        const groups = UmbrielModel.bindsFrom(shown, "Super", root._rinNames)
+        if (groups.length > 0) root.keybinds = { children: groups, configPath: CompositorConfig.rinBindsDir }
+        root.configPath = CompositorConfig.rinBindsDir
+        root.loaded = files.length > 0 && groups.length > 0
+    }
+    FileView {
+        id: rinShippedBinds
+        path: root.rin ? Quickshell.shellPath("defaults/rin/binds.d/70-inir.toml") : ""
+        printErrors: false
+        onLoaded: if (CompositorConfig.rinBindsRead) root._readRinBinds()
+    }
+    // Rin takes any file of the folder at once; iNiR reads them again when they are shown (Settings reads them as it
+    // opens), and on a save to the two files people edit.
+    Connections {
+        target: GlobalStates
+        enabled: root.rin || root.hyprland
+        function onCheatsheetOpenChanged() {
+            if (!GlobalStates.cheatsheetOpen) return
+            if (root.hyprland) root.reload()
+            else CompositorConfig.readRinBinds()
+        }
+    }
+    Connections {
+        target: root.hyprland ? NiriService : null
+        function onActionReadyChanged() {
+            if (NiriService.actionReady && !root.loaded) root.reload()
+        }
+    }
+    FileView {
+        path: root.rin ? CompositorConfig.rinBindsDir + "/70-inir.toml" : ""
+        watchChanges: true
+        printErrors: false
+        onFileChanged: CompositorConfig.readRinBinds()
+    }
+    FileView {
+        path: root.rin ? CompositorConfig.rinBindsDir + "/90-user.toml" : ""
+        watchChanges: true
+        printErrors: false
+        onFileChanged: CompositorConfig.readRinBinds()
     }
 
     function _readUmbrielBinds(): void {
-        const groups = UmbrielModel.bindsFrom([umbrielBinds.text(), umbrielUserBinds.text()], "Super")
-        root.allBinds = []
-        root.enrichedCategories = []
+        root._settingsSeen = root._settingsText()
+        const texts = [umbrielBinds.text(), umbrielUserBinds.text(), root._settingsSeen]
+        const groups = UmbrielModel.bindsFrom(texts, "Super")
+        const list = UmbrielModel.bindListFrom(texts)
+        root.allBinds = list.binds
+        root.enrichedCategories = list.categories
+        root.shippedBinds = UmbrielModel.bindListFrom(texts.slice(0, 2)).binds
         if (groups.length === 0)
             return
         root.keybinds = { children: groups, configPath: umbrielBinds.path }
@@ -92,8 +210,36 @@ Singleton {
         onFileChanged: reload()
     }
 
+    // A bind in Umbriel's words: the action alone, or a table with its options ("repeat=false" → repeat = false).
+    function _umbrielValue(action: string, options: string): var {
+        const pairs = String(options ?? "").trim().split(/\s+/).filter(pair => pair.includes("="))
+        if (pairs.length === 0) return action
+        const out = { action: action }
+        for (const pair of pairs) {
+            const [name, raw] = [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]
+            out[name] = raw === "true" ? true : raw === "false" ? false : /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw.replace(/^"|"$/g, "")
+        }
+        return out
+    }
+    // Is this key set by a file under Settings' own (iNiR's 70 or the person's 90)? Removing it then needs "".
+    function _bindBelow(keyCombo: string): bool {
+        const texts = root.rin ? root._rinBelow : [umbrielBinds.text(), umbrielUserBinds.text()]
+        return UmbrielModel.bindListFrom(texts).binds.some(bind => bind.key_combo === keyCombo)
+    }
+    function _stillReading(): string {
+        return root.rin ? Translation.tr("Rin's files are still being read") : Translation.tr("Umbriel's files are still being read")
+    }
+
     // False when a save is already in flight; the result comes back as bindSaved or bindError.
     function setBind(keyCombo: string, action: string, options: string): bool {
+        if (root.tomlBinds) {
+            if (!CompositorConfig.bind(keyCombo, root._umbrielValue(action, options))) {
+                root.bindError(root._stillReading())
+                return false
+            }
+            root.bindSaved(keyCombo)
+            return true
+        }
         if (!CompositorService.niriNative)
             return false
         if (setBindProcess.running) {
@@ -121,18 +267,56 @@ Singleton {
         }
     }
 
+    // The binds iNiR ships, what a key goes back to: Niri's read from `defaults/niri` as a person's config would be,
+    // Umbriel's from the files under Settings' own (iNiR's 70 and the person's 90).
+    property var shippedBinds: []
+    // Several keys changed as one, one write after another (Niri's file takes one at a time): `{ combo, action, options }`
+    // gives a key that bind, `{ combo, action: "" }` frees it, `{ combo, shipped: true }` puts back what iNiR's files say.
+    // Settings keeps them in its own history; nothing here offers Undo.
+    property var _steps: []
+    function applyBinds(steps: var): void {
+        root._steps = root._steps.concat(steps)
+        root._nextStep()
+    }
+    function _nextStep(): void {
+        while (root._steps.length > 0 && !setBindProcess.running && !removeBindProcess.running) {
+            const step = root._steps[0]
+            root._steps = root._steps.slice(1)
+            if (root.tomlBinds) {
+                const value = step.shipped ? undefined
+                    : String(step.action ?? "").length > 0 ? root._umbrielValue(step.action, step.options ?? "")
+                    : root._bindBelow(step.combo) ? "" : undefined
+                if (!CompositorConfig.bind(step.combo, value)) root.bindError(root._stillReading())
+                continue
+            }
+            if (!CompositorService.niriNative) { root._steps = []; return }
+            const own = step.shipped ? root.shippedBinds.find(bind => bind.key_combo === step.combo && !bind.commented) : null
+            const action = step.shipped ? String(own?.action_raw ?? "") : String(step.action ?? "")
+            if (action.length > 0) root.setBind(step.combo, action, step.shipped ? String(own?.options ?? "") : String(step.options ?? ""))
+            else root.removeBindQuietly(step.combo)
+        }
+    }
+
     function removeBind(keyCombo: string): void {
-        if (!CompositorService.niriNative) return
+        if (!CompositorService.niriNative && !root.tomlBinds) return
         root._removeBind(keyCombo, true)
     }
 
     // A rename drops the old combo after saving the new one: nothing was removed, so no Undo.
     function removeBindQuietly(keyCombo: string): void {
-        if (!CompositorService.niriNative) return
+        if (!CompositorService.niriNative && !root.tomlBinds) return
         root._removeBind(keyCombo, false)
     }
 
     function _removeBind(keyCombo: string, offerUndo: bool): void {
+        const gone = root.allBinds.find(bind => bind.key_combo === keyCombo)
+        if (root.tomlBinds) {
+            if (!CompositorConfig.bind(keyCombo, root._bindBelow(keyCombo) ? "" : undefined)) return
+            root.bindRemoved(keyCombo)
+            if (offerUndo && gone)
+                Undo.offer(Translation.tr("Removed %1").arg(keyCombo), () => root.setBind(keyCombo, gone.action_raw, gone.options ?? ""))
+            return
+        }
         if (removeBindProcess.running) {
             console.warn("[NiriKeybinds] removeBind: process already running, ignoring")
             return
@@ -140,9 +324,9 @@ Singleton {
         root._pendingRemoveCombo = keyCombo
         removeBindProcess.command = [root.accelRun, "niri-config", "remove-bind", keyCombo]
         removeBindProcess.running = true
-        const gone = root.allBinds.find(bind => bind.keyCombo === keyCombo)
-        if (offerUndo && gone && String(gone.actionRaw ?? "").length > 0)
-            Undo.offer(Translation.tr("Removed %1").arg(keyCombo), () => root.setBind(keyCombo, gone.actionRaw, gone.optionsStr ?? ""))
+        // get-binds names its fields in snake case: `keyCombo` never matched, and a removed key had no Undo.
+        if (offerUndo && gone && String(gone.action_raw ?? "").length > 0)
+            Undo.offer(Translation.tr("Removed %1").arg(keyCombo), () => root.setBind(keyCombo, gone.action_raw, gone.options ?? ""))
     }
 
     // Niri's config is the truth (a managed block in 90-user-extra.kdl, inir-accel niri-config);
@@ -222,6 +406,18 @@ Singleton {
         }
     }
 
+    // niri-config reads `$XDG_CONFIG_HOME/niri`: pointed at the shell's defaults it reads iNiR's binds as shipped.
+    Process {
+        id: shippedBindsLoader
+        command: [root.accelRun, "niri-config", "get-binds"]
+        environment: ({ XDG_CONFIG_HOME: Quickshell.shellPath("defaults") })
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.shippedBinds = JSON.parse(text)?.binds ?? [] } catch (e) {}
+            }
+        }
+    }
+
     // ── Enriched binds loader (inir-accel niri-config get-binds) ─────────────────
     Process {
         id: enrichedBindsLoader
@@ -261,6 +457,7 @@ Singleton {
     Process {
         id: setBindProcess
         running: false
+        onRunningChanged: if (!running) Qt.callLater(root._nextStep)
 
         stdout: StdioCollector {
             id: setBindCollector
@@ -302,6 +499,7 @@ Singleton {
     Process {
         id: removeBindProcess
         running: false
+        onRunningChanged: if (!running) Qt.callLater(root._nextStep)
 
         stdout: StdioCollector {
             id: removeBindCollector

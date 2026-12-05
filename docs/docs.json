@@ -85,24 +85,33 @@
 	],
 	"shots": {
 		"families": {
-			"alt": "The same desktop in each family",
+			"alt": "The desktop in each of the four families",
 			"choose": {
 				"label": "Family",
 				"options": [
 					{
 						"key": "material",
+						"wallpaper": "137722971_p0.jpg",
 						"label": "Material",
 						"family": "ii"
 					},
 					{
 						"key": "waffle",
+						"wallpaper": "wallhaven-k82231.png",
 						"label": "Waffle",
 						"family": "waffle"
 					},
 					{
 						"key": "iris",
+						"wallpaper": "wallhaven-rqe2zj.png",
 						"label": "iRiS",
 						"family": "iris"
+					},
+					{
+						"key": "nihil",
+						"wallpaper": "wallhaven-vpyqm8.jpg",
+						"label": "NiHiL",
+						"family": "nihil"
 					}
 				]
 			}
@@ -114,6 +123,7 @@
 				"options": [
 					{
 						"key": "material",
+						"wallpaper": "wallhaven-jerw1y.jpg",
 						"label": "Material",
 						"family": "ii",
 						"steps": [
@@ -137,6 +147,7 @@
 					},
 					{
 						"key": "waffle",
+						"wallpaper": "wallhaven-w55m8x.jpg",
 						"label": "Waffle",
 						"family": "waffle",
 						"steps": [
@@ -160,6 +171,7 @@
 					},
 					{
 						"key": "iris",
+						"wallpaper": "wallhaven-yqkl97.jpg",
 						"label": "iRiS",
 						"family": "iris",
 						"steps": [
@@ -181,6 +193,30 @@
 								"settingsClose"
 							]
 						]
+					},
+					{
+						"key": "nihil",
+						"wallpaper": "wallhaven-6lpw2w.png",
+						"label": "NiHiL",
+						"family": "nihil",
+						"steps": [
+							[
+								"ipc",
+								"settings",
+								"open"
+							],
+							[
+								"wait",
+								3000
+							]
+						],
+						"after": [
+							[
+								"ipc",
+								"settings",
+								"toggle"
+							]
+						]
 					}
 				]
 			}
@@ -193,6 +229,7 @@
 				"options": [
 					{
 						"key": "popups",
+						"wallpaper": "wallhaven-gwvdw7.jpg",
 						"label": "Popups",
 						"steps": [
 							[
@@ -204,13 +241,12 @@
 					},
 					{
 						"key": "history",
+						"wallpaper": "wallhaven-jee86m.jpg",
 						"label": "History",
 						"steps": [
-							[
-								"ipc",
-								"sidebarRight",
-								"open"
-							]
+							["ipc", "sidebarRight", "open"],
+							["wait", 1200],
+							["run", "notify-send", "-a", "Firefox", "-i", "firefox", "Download complete", "Your wallpaper is ready."]
 						],
 						"after": [
 							[
@@ -231,6 +267,7 @@
 			]
 		},
 		"lock": {
+			"wallpaper": "wallhaven-mlr9v8.jpg",
 			"family": "ii",
 			"alt": "The lock screen",
 			"steps": [
@@ -249,6 +286,7 @@
 			]
 		},
 		"desktop-items": {
+			"wallpaper": "wallhaven-lyrmpl.jpg",
 			"family": "iris",
 			"alt": "Shortcuts on the desktop",
 			"steps": [
@@ -292,6 +330,7 @@
 								"kind": "url",
 								"target": "https://inir.space",
 								"label": "inir.space",
+								"icon": "$REPO/assets/icons/inir.svg",
 								"customLabel": true,
 								"output": "winit",
 								"x": 1620,
@@ -300,7 +339,8 @@
 							"wall": {
 								"kind": "file",
 								"target": "$WALLPAPER",
-								"label": "Chrome waves.jpg",
+								"label": "Sunset.jpg",
+								"icon": "$WALLPAPER",
 								"customLabel": true,
 								"output": "winit",
 								"x": 1620,
@@ -328,6 +368,11 @@
 								"background",
 								"wearPreset",
 								"factory:dashboard"
+							],
+							[
+								"config",
+								"background.widgets.controls.showBackground",
+								true
 							],
 							[
 								"wait",
@@ -373,47 +418,13 @@
 						"family": "iris",
 						"wallpaper": "wallhaven-gw15r3.png",
 						"steps": [
-							[
-								"ipc",
-								"background",
-								"wearPreset",
-								"factory:listening"
-							],
-							[
-								"wait",
-								2500
-							],
-							[
-								"ipc",
-								"iris",
-								"accent",
-								"wallpaper"
-							],
-							[
-								"wait",
-								2500
-							],
-							[
-								"ipc",
-								"iris",
-								"controlCenter",
-								"open"
-							],
-							[
-								"ipc",
-								"notifications",
-								"test"
-							],
-							[
-								"pointer",
-								"move",
-								"1915",
-								"1075"
-							],
-							[
-								"wait",
-								3000
-							]
+							["ipc", "background", "wearPreset", "factory:listening"],
+							["wait", 2500],
+							["ipc", "iris", "accent", "wallpaper"],
+							["wait", 2500],
+							["ipc", "iris", "page", "weather"],
+							["pointer", "move", "1915", "1075"],
+							["wait", 3000]
 						]
 					},
 					{
@@ -483,6 +494,31 @@
 						]
 					},
 					{
+						"key": "nihil",
+						"label": "NiHiL",
+						"family": "nihil",
+						"wallpaper": "wallhaven-8xd991.png",
+						"steps": [
+							["ipc", "nihil", "toggle", "today"],
+							["wait", 1200],
+							["run", "notify-send", "-a", "Firefox", "-i", "firefox", "Download complete", "Your wallpaper is ready."],
+							["pointer", "move", "1915", "1075"],
+							["wait", 3000]
+						],
+						"after": [
+							[
+								"ipc",
+								"nihil",
+								"close"
+							],
+							[
+								"ipc",
+								"notifications",
+								"clearAll"
+							]
+						]
+					},
+					{
 						"key": "settings",
 						"label": "Settings",
 						"family": "iris",
@@ -527,6 +563,11 @@
 								"background",
 								"wearPreset",
 								"factory:dashboard"
+							],
+							[
+								"config",
+								"background.widgets.controls.showBackground",
+								true
 							],
 							[
 								"wait",

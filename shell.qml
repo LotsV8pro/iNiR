@@ -1,4 +1,5 @@
 //@ pragma UseQApplication
+//@ pragma NativeTextRendering
 //@ pragma ShellId inir
 // The shell's own windows are its Settings (iRiS's window mode): they wear iNiR Settings' desktop entry and icon.
 //@ pragma AppId inir-settings
@@ -148,8 +149,46 @@ ShellRoot {
             // otherwise the shell comes up with stale/unthemed colors and icons.
             Qt.callLater(() => ThemeService.applyCurrentTheme());
             Qt.callLater(() => IconThemeService.ensureInitialized());
-            shellEntryTimer.start();
+            root._openBootGreeting();
+            root._startShellEntry();
         }
+    }
+
+    // The welcome is the first thing on screen: it opens with the config and the family builds it before its own parts.
+    function _openBootGreeting(): void {
+        if (!GlobalStates.bootGreetingDone && (Config.options?.bootGreeting?.enable ?? true))
+            GlobalStates.bootGreetingOpen = true;
+        desktopReadyFailsafe.start();
+    }
+    // The welcome's entrance plays alone: the shell starts the desktop under it once the welcome stands still
+    // (bootGreetingStill), at the latest 2.5 s on. Started under its motion, the family's parts and the first services
+    // held its frames 150-600 ms at a time (a nest).
+    readonly property bool _greetingEntering: GlobalStates.bootGreetingOpen && !GlobalStates.bootGreetingStill
+    property bool _shellEntryHeld: false
+    function _startShellEntry(): void {
+        if (root._greetingEntering)
+            root._shellEntryHeld = true
+        else
+            shellEntryTimer.start()
+    }
+    // Still, or closed before its entrance ended (a click): either way the desktop is built from here.
+    on_GreetingEnteringChanged: {
+        if (root._greetingEntering || !root._shellEntryHeld)
+            return
+        root._shellEntryHeld = false
+        console.info("[Boot] T+" + (Date.now() - root._bootCompletedAt) + "ms: welcome still")
+        shellEntryTimer.start()
+    }
+    Timer {
+        interval: 2500
+        running: root._greetingEntering
+        onTriggered: GlobalStates.bootGreetingStill = true
+    }
+    // A family whose first part never stands still lets the welcome go.
+    Timer {
+        id: desktopReadyFailsafe
+        interval: 8000
+        onTriggered: GlobalStates.desktopReady = true
     }
 
     // Shell entry animation: panels start hidden, slide in after a brief delay
@@ -158,7 +197,8 @@ ShellRoot {
     // Tier 1-2: Implicit — UI-critical services load with panels (Audio, Battery, etc.)
     Timer {
         id: shellEntryTimer
-        interval: Appearance.animationsEnabled ? 200 : 0
+        // Under the welcome nothing waits on a first frame: the desktop is built out of sight (see deferredInitTimer).
+        interval: Appearance.animationsEnabled && !GlobalStates.bootGreetingOpen ? 200 : 0
         repeat: false
         onTriggered: {
             if (!root._bootShellEntryAt) root._bootShellEntryAt = Date.now();
@@ -166,7 +206,14 @@ ShellRoot {
             GlobalStates.shellEntryReady = true;
             // The wallpaper is the first thing anyone sees: its daemon starts with the first frame, not
             // when a late surface first asks for the backend (2.3 s later).
-            void AwwwBackend.enabled;
+            AwwwBackend.start();
+            // The desktop arrives with its sound once a session, with the welcome; a lock up at start greets with its
+            // own on unlock.
+            if (!GlobalStates.bootChimed) {
+                GlobalStates.bootChimed = true;
+                if (!GlobalStates.screenLocked)
+                    Audio.playEvent("boot");
+            }
             deferredInitTimer.start();
         }
     }
@@ -176,7 +223,9 @@ ShellRoot {
     // Tier 3: T+500ms — display/interaction services needed soon after first frame
     Timer {
         id: deferredInitTimer
-        interval: 500
+        // The tiers are spread out so that a desktop on screen keeps drawing. Under the welcome, which stands still
+        // while they run, they follow at once: spread, they held the welcome up 1.7 s on timers alone.
+        interval: GlobalStates.bootGreetingOpen ? 50 : 500
         repeat: false
         onTriggered: {
             root._log("[Boot] T+" + (Date.now() - root._bootCompletedAt) + "ms: Tier 3 (display/interaction)");
@@ -184,10 +233,6 @@ ShellRoot {
             Hyprsunset.load();
             GlobalStates.deferredPanelsReady = true;
             root._ensureScreenTimeService();
-            // Boot greeting: show once per session (singleton preserves bootGreetingDone across hot-reload)
-            if (!GlobalStates.bootGreetingDone && (Config.options?.bootGreeting?.enable ?? true)) {
-                GlobalStates.bootGreetingOpen = true;
-            }
             if (!root._bootDeferredAt) {
                 root._bootDeferredAt = Date.now();
             }
@@ -212,7 +257,7 @@ ShellRoot {
     property real _bootLateFeaturesAt: 0
     Timer {
         id: lateFeaturesTimer
-        interval: 1000  // +1000ms after Tier 3 = T+1500ms total
+        interval: GlobalStates.bootGreetingOpen ? 50 : 1000  // +1000ms after Tier 3 = T+1500ms total
         repeat: false
         onTriggered: {
             root._log("[Boot] T+" + (Date.now() - root._bootCompletedAt) + "ms: Tier 4 (background features)");
@@ -260,13 +305,14 @@ ShellRoot {
                     root._bootConfigReadyAt = Date.now();
                     console.info("[Boot] T+" + (root._bootConfigReadyAt - root._bootCompletedAt) + "ms: Config.ready (async)");
                 }
+                root._openBootGreeting();
                 root._log("[Boot] Applying theme and icon theme");
                 Qt.callLater(() => ThemeService.applyCurrentTheme());
                 Qt.callLater(() => IconThemeService.ensureInitialized());
                 // Kick off shell entry animation after panels have been created.
                 // Tier 3 is scheduled by shellEntryTimer so its 500 ms delay is
                 // measured from the first frame, not concurrently with it.
-                shellEntryTimer.start();
+                root._startShellEntry();
                 root._settlePanels();
             }
         }
@@ -697,7 +743,7 @@ ShellRoot {
             const args = ["env"]
             if (index >= 0)
                 args.push(`QS_SETTINGS_PAGE=${index}`)
-            args.push(Quickshell.shellPath("scripts/inir"), "settings-window")
+            args.push(Directories.inir, "settings-window")
             Quickshell.execDetached(args)
             GlobalStates.setSettingsOverlay(false)
             GlobalStates.settingsOverlayOpen = false
@@ -743,6 +789,15 @@ ShellRoot {
         function count(): int { return GlobalStates.settingsPageKeys.length }
         /// Current page index, or `-1` when no page is open
         function current(): int { return GlobalStates.settingsOverlayCurrentPage }
+    }
+
+    /// The welcome screen the family shows once at startup. Settings play it with `inir greeting show`.
+    IpcHandler {
+        target: "greeting"
+        /// Play the welcome screen now, whatever the startup setting says
+        function show(): void {
+            GlobalStates.bootGreetingOpen = true
+        }
     }
 
     // The Settings in use may keep a host in the shell (its plugin.json part `settingsHost`): page names, overlay.
@@ -988,13 +1043,37 @@ ShellRoot {
             // dropping the source would delete the component under a load still running.
             property bool criticalUsed: false
             property bool panelsUsed: false
+            // The welcome at startup comes first: built at once, before the family's own parts, which start under it
+            // once its entrance has played (bootGreetingStill, see _greetingEntering). A family draws its own (its
+            // plugin.json part `greeting`), else the base's; it is let go as it closes.
+            readonly property bool greeting: family.chosen && GlobalStates.bootGreetingOpen
+            readonly property bool greetingDue: GlobalStates.bootGreetingOpen
+                || (!GlobalStates.bootGreetingDone && (Config.options?.bootGreeting?.enable ?? true))
+            // Wanted once this session, the parts stay wanted: a welcome played again later holds nothing back.
+            readonly property bool criticalWanted: family.chosen
+                && (family.criticalUsed || GlobalStates.bootGreetingStill || !family.greetingDue)
+            onCriticalWantedChanged: if (family.criticalWanted && !family.criticalUsed) Qt.callLater(() => { if (family.criticalWanted) family.criticalUsed = true })
+            LazyLoader {
+                id: greetingPart
+                source: family.greeting
+                    ? (Plugins.part(family.modelData, "greeting") || Plugins.baseUrl("modules/shared/bootGreeting/BootGreeting.qml"))
+                    : ""
+                active: greetingPart.source !== ""
+                // The parts compile on the loader's thread while the welcome enters, and are made once it stands still:
+                // compiled only then, they kept the welcome up a second longer. Started with the welcome, they held
+                // its own compile back 1.4 s (a nest).
+                onItemChanged: if (greetingPart.item) {
+                    family.compile("critical", part => family.criticalCompiled = part)
+                    family.compile("panels", part => family.panelsCompiled = part)
+                }
+            }
+
             onChosenChanged: {
                 if (!family.chosen) {
                     family.release.restart()
                     return
                 }
                 family.release.stop()
-                family.criticalUsed = true
                 if (root._transitionInProgress) Qt.callLater(family.finishNow)
             }
             // A family left behind lets its parts go once the switch is well over, so what it compiled can be freed:
@@ -1018,41 +1097,87 @@ ShellRoot {
             // The switch's curtain lifts once the chosen family stands: lifted on the swap alone, Material was still
             // building its panels on screen for a second or two (his 10-30: "se lagea todo").
             Binding { when: family.chosen; target: root; property: "_familyUp"; value: family.up }
-            // A part that doesn't compile leaves the person without panels: the update reads these lines and rolls the
-            // family back (robust-update.sh, restart_shell_and_verify). The type loader compiles it once for both.
-            function checkPart(url: string) {
+            // A part compiles on the type loader's own thread first and reaches its LazyLoader compiled: handed the
+            // file straight, the LazyLoader compiled it on the main thread (iRiS's bar held it 1.2 s and froze the
+            // welcome over an empty screen). A part that doesn't compile leaves the person without panels: the update
+            // reads these lines and rolls the family back (robust-update.sh, restart_shell_and_verify).
+            property var criticalCompiled: null
+            property var panelsCompiled: null
+            function compile(name: string, done: var): void {
+                const url = Plugins.part(family.modelData, name)
                 if (url === "") return
-                const part = Qt.createComponent(url, Component.PreferSynchronous)
-                if (part.status === Component.Error)
-                    console.error(`[Plugins] family ${family.modelData} failed to load: ${part.errorString().trim()}`)
-                part.destroy()
+                const part = Qt.createComponent(url, Component.Asynchronous)
+                const settle = () => {
+                    if (part.status === Component.Loading) return
+                    if (part.status === Component.Error)
+                        console.error(`[Plugins] family ${family.modelData} failed to load: ${part.errorString().trim()}`)
+                    done(part)
+                    if (root._transitionInProgress) Qt.callLater(family.finishNow)
+                }
+                if (part.status === Component.Loading) part.statusChanged.connect(settle)
+                else settle()
             }
-            readonly property string criticalSource: criticalParts.source
-            readonly property string panelsSource: panelParts.source
+            onCriticalUsedChanged: {
+                if (!family.criticalUsed) {
+                    family.criticalCompiled = null
+                    return
+                }
+                console.info(`[Plugins] family ${family.modelData} loading`)
+                family.compile("critical", part => family.criticalCompiled = part)
+            }
+            onPanelsUsedChanged: {
+                if (!family.panelsUsed) {
+                    family.panelsCompiled = null
+                    return
+                }
+                family.compile("panels", part => family.panelsCompiled = part)
+            }
             readonly property bool up: panelParts.item !== null
-            onCriticalSourceChanged: {
-                if (family.criticalSource !== "")
-                    console.info(`[Plugins] family ${family.modelData} loading`)
-                family.checkPart(family.criticalSource)
+            readonly property bool standing: criticalParts.item !== null
+            // The welcome opens onto a desktop that is whole and still. Let go on the first part alone, it opened while
+            // the panels, the late services and the parts' own loaders were still being made and every surface drew
+            // its first frames, and its motion fell to 5-8 frames a second over them (a nest, iRiS). Still: the main
+            // thread, which makes and draws everything, kept time for 300 ms.
+            readonly property bool settling: family.chosen && family.standing && family.up && root._bootLateFeaturesAt > 0
+                && !GlobalStates.desktopReady
+            property real tickAt: 0
+            property real stillSince: 0
+            property Timer settle: Timer {
+                interval: 50
+                repeat: true
+                running: family.settling
+                onRunningChanged: if (family.settle.running) {
+                    family.tickAt = Date.now()
+                    family.stillSince = family.tickAt
+                }
+                onTriggered: {
+                    const now = Date.now()
+                    if (now - family.tickAt > 80)
+                        family.stillSince = now
+                    family.tickAt = now
+                    if (now - family.stillSince < 300)
+                        return
+                    console.info("[Boot] T+" + (now - root._bootCompletedAt) + "ms: desktop still")
+                    GlobalStates.desktopReady = true
+                }
             }
-            onPanelsSourceChanged: family.checkPart(family.panelsSource)
             onUpChanged: if (family.up) console.info(`[Plugins] family ${family.modelData} loaded`)
             Component.onCompleted: {
-                family.criticalUsed = family.criticalUsed || family.chosen
+                family.criticalUsed = family.criticalUsed || family.criticalWanted
                 family.panelsUsed = family.panelsUsed || family.panelsWanted
             }
 
             // loading reads the source too: neither runtime starts a load asked for before its component came
             LazyLoader {
                 id: criticalParts
-                source: family.criticalUsed ? Plugins.part(family.modelData, "critical") : ""
-                loading: family.chosen && criticalParts.source !== ""
-                activeAsync: family.chosen && criticalParts.source !== ""
+                source: family.criticalUsed && family.criticalCompiled ? Plugins.part(family.modelData, "critical") : ""
+                loading: family.criticalWanted && criticalParts.source !== ""
+                activeAsync: family.criticalWanted && criticalParts.source !== ""
             }
 
             LazyLoader {
                 id: panelParts
-                source: family.panelsUsed ? Plugins.part(family.modelData, "panels") : ""
+                source: family.panelsUsed && family.panelsCompiled ? Plugins.part(family.modelData, "panels") : ""
                 loading: family.panelsWanted && panelParts.source !== ""
                 activeAsync: family.panelsWanted && panelParts.source !== ""
             }
@@ -1172,8 +1297,10 @@ ShellRoot {
             _transitionUsesOverlay = false
         }
         if (_transitionInProgress) return
+        if (GlobalStates.widgetEditMode) GlobalStates.setWidgetEditMode(false)
         const leave = GlobalStates.familyVerb("family", "leave")
         if (leave) leave()
+        DevNavigation.closeSurfaces()
 
         // Qt 6.11 can segfault during layer-shell teardown; restart the supervised shell.
         const qt611LayerShellRisk = Quickshell.hasQtVersion(6, 11)
@@ -1223,12 +1350,14 @@ ShellRoot {
         }
 
         root._familyRestartPending = true
+        // The restart helper reads config before it stops this process.
+        Config.flushWritesAndWait()
         Quickshell.execDetached([
             Quickshell.shellPath("scripts/lib/accel-run"),
             "switch-family",
             targetFamily,
             JSON.stringify(basePanels),
-            Quickshell.shellPath("scripts/inir")
+            Directories.inir
         ])
         familyRestartFallbackTimer.restart()
     }

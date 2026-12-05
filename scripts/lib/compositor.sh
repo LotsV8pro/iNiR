@@ -3,7 +3,9 @@
 
 # niri, umbriel, hyprland or nothing. Umbriel first: a nested one inherits the outer NIRI_SOCKET.
 compositor_name() {
-    if [ -n "${UMBRIEL_SOCKET:-}" ] && [ -S "$UMBRIEL_SOCKET" ] && command -v umbriel >/dev/null 2>&1; then
+    if [ -n "${RIN_SOCKET:-}" ] && [ -S "$RIN_SOCKET" ] && command -v rin >/dev/null 2>&1; then
+        echo rin
+    elif [ -n "${UMBRIEL_SOCKET:-}" ] && [ -S "$UMBRIEL_SOCKET" ] && command -v umbriel >/dev/null 2>&1; then
         echo umbriel
     elif [ -n "${NIRI_SOCKET:-}" ] && command -v niri >/dev/null 2>&1; then
         echo niri
@@ -15,6 +17,7 @@ compositor_name() {
 # The output the pointer and keyboard are on, by its connector name (DP-1).
 compositor_focused_output() {
     case "$(compositor_name)" in
+        rin) rin msg outputs 2>/dev/null | jq -r '.ok | map(select(.focused))[0].name // ""' ;;
         umbriel) umbriel outputs --json 2>/dev/null | jq -r 'map(select(.focused))[0].name // ""' ;;
         niri) niri msg -j focused-output 2>/dev/null | jq -r '.name // ""' ;;
         hyprland) hyprctl monitors -j 2>/dev/null | jq -r 'map(select(.focused))[0].name // ""' ;;
@@ -25,16 +28,20 @@ compositor_focused_output() {
 compositor_workspace_range() {
     local output="$1"
     case "$(compositor_name)" in
+        rin) rin msg workspaces 2>/dev/null | jq -r --arg o "$output" '[.ok[] | select(.output == $o) | .index] | sort | "\(first // "") \(last // "")"' ;;
         umbriel) umbriel workspaces --json 2>/dev/null | jq -r --arg o "$output" '[.[] | select(.output == $o) | .index] | sort | "\(first // "") \(last // "")"' ;;
         niri) niri msg -j workspaces 2>/dev/null | jq -r --arg o "$output" '[.[] | select(.output == $o) | .idx] | sort | "\(first // "") \(last // "")"' ;;
+        hyprland) hyprctl workspaces -j 2>/dev/null | jq -r --arg o "$output" '[.[] | select(.monitor == $o and .id > 0) | .id] | sort | "\(first // "") \(last // "")"' ;;
     esac
 }
 
 # The widest current mode across outputs, as WIDTHxHEIGHT.
 compositor_max_resolution() {
     case "$(compositor_name)" in
+        rin) rin msg outputs 2>/dev/null | jq -r '[.ok[] | .modes[]? | select(.current)] | max_by(.width * .height) // empty | "\(.width)x\(.height)"' ;;
         umbriel) umbriel outputs --json 2>/dev/null | jq -r '[.[] | .modes[]? | select(.current)] | max_by(.width * .height) // empty | "\(.width)x\(.height)"' ;;
         niri) niri msg -j outputs 2>/dev/null | jq -r '[.[] | .current_mode as $c | .modes[$c]? // empty] | max_by(.width * .height) // empty | "\(.width)x\(.height)"' ;;
+        hyprland) hyprctl monitors -j 2>/dev/null | jq -r 'max_by(.width * .height) // empty | "\(.width)x\(.height)"' ;;
     esac
 }
 
@@ -66,17 +73,55 @@ compositor_set_choice() {
 # Whether iNiR may set itself up on Umbriel (config, colours, the shell at login).
 compositor_umbriel_wanted() { [[ "$(compositor_choice)" != niri ]]; }
 
-# The units inir.service is wired under, one per line: both compositors as soon as either is installed (one added
-# later starts the shell too), only Niri's when the person picked Niri alone. Nothing when neither is installed.
+compositor_hyprland_off_file() { printf '%s/hyprland-off\n' "$(dirname "$(compositor_choice_file)")"; }
+compositor_hyprland_wanted() { [[ ! -f "$(compositor_hyprland_off_file)" && "$(compositor_hyprland_config_state)" != foreign ]]; }
+
+# The units inir.service is wired under, one per line: every compositor as soon as one is installed (one added later
+# starts the shell too), Umbriel's only when the person did not pick Niri alone. Nothing when none is installed.
 compositor_units() {
     local unit
-    for unit in niri.service umbriel.service; do
+    for unit in niri.service umbriel.service rin-session.target hyprland-session.target; do
         systemctl --user cat "$unit" &>/dev/null || continue
         echo niri.service
         compositor_umbriel_wanted && echo umbriel.service
+        systemctl --user cat rin-session.target &>/dev/null && echo rin-session.target
+        compositor_hyprland_wanted && echo hyprland-session.target
         return 0
     done
     return 1
+}
+
+# A session start under Rin: iNiR's keys, hot corner and default window rules live in their own files in Rin's
+# binds.d and rules.d, brought up to date on every login (Rin reloads them live). The person's overrides go in later
+# files, such as 90-user.toml, which win. A README beside them says which file does what.
+compositor_rin_session_start() {
+    [[ "$(compositor_name)" == rin ]] || return 0
+    local base="${XDG_CONFIG_HOME:-$HOME/.config}/rin"
+    local src dest name
+    for pair in "binds.d:70-inir.toml" "rules.d:30-inir.toml" ".:README.md"; do
+        dest="$base/${pair%%:*}"
+        name="${pair#*:}"
+        src="$1/${pair%%:*}/$name"
+        [[ -f "$src" ]] || continue
+        cmp -s "$src" "$dest/$name" && continue
+        # written beside it and renamed: Rin never reads half a file
+        mkdir -p "$dest" && install -m 644 "$src" "$dest/.${name}.part" && mv -f "$dest/.${name}.part" "$dest/$name"
+    done
+    # Rin's title bars, outlines, switcher and overview take the current theme now, not at the next theme change.
+    local root_dir="${1%/defaults/rin}"
+    local colors="$root_dir/scripts/colors/modules/16-rin.sh"
+    [[ -f "$colors" ]] && bash "$colors" >/dev/null 2>&1 || true
+    # Keep clipboard history populated on Rin just as Niri and Umbriel startup configs do.
+    if command -v wl-paste >/dev/null 2>&1 && command -v cliphist >/dev/null 2>&1; then
+        if ! pgrep -u "$USER" -f 'wl-paste.*clipboard-store' >/dev/null 2>&1; then
+            systemd-run --user --quiet --unit="inir-cliphist-text" --collect --service-type=simple \
+                wl-paste --no-newline --type text --watch "$root_dir/scripts/lib/accel-run" clipboard-store >/dev/null 2>&1 || true
+        fi
+        if ! pgrep -u "$USER" -f 'wl-paste.*clipboard-image-store' >/dev/null 2>&1; then
+            systemd-run --user --quiet --unit="inir-cliphist-image" --collect --service-type=simple \
+                wl-paste --type image --watch "$root_dir/scripts/clipboard-image-store.sh" >/dev/null 2>&1 || true
+        fi
+    fi
 }
 
 # A session start under Umbriel: the first login with no config of their own gets iNiR's (the early port's one is
@@ -120,17 +165,63 @@ compositor_umbriel_config_state() {
 
 compositor_install_umbriel_config() {
     local src="$1" dest="${2:-${XDG_CONFIG_HOME:-$HOME/.config}/umbriel}"
-    local sums="$dest/.inir-sums" rel want have recorded new_sums="" changed=false fresh=false replaced=false
     COMPOSITOR_CONFIG_RESULT="" COMPOSITOR_CONFIG_KEPT="" COMPOSITOR_CONFIG_BACKUP=""
     [[ -f "$src/config.toml" ]] || return 1
     case "$(compositor_umbriel_config_state "$dest")" in
         foreign) COMPOSITOR_CONFIG_RESULT=foreign; return 0 ;;
         old)
             COMPOSITOR_CONFIG_BACKUP="$dest.inir-old-$(date +%Y%m%d-%H%M%S)"
-            mv "$dest" "$COMPOSITOR_CONFIG_BACKUP" || return 1
-            replaced=true ;;
+            mv "$dest" "$COMPOSITOR_CONFIG_BACKUP" || return 1 ;;
     esac
-    [[ -f "$dest/config.toml" ]] || fresh=true
+    _compositor_install_config "$src" "$dest" config.toml toml
+}
+
+compositor_hyprland_config_state() {
+    local conf="${1:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr}/hyprland.lua"
+    if [[ ! -f "$conf" ]]; then echo none
+    elif grep -q '^-- iNiR — Hyprland configuration' "$conf"; then echo inir
+    elif grep -q 'autogenerated = true' "$conf"; then echo old
+    else echo foreign
+    fi
+}
+
+compositor_install_hyprland_config() {
+    local src="$1" dest="${2:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr}" take="${3:-}" stamp
+    COMPOSITOR_CONFIG_RESULT="" COMPOSITOR_CONFIG_KEPT="" COMPOSITOR_CONFIG_BACKUP=""
+    [[ -f "$src/hyprland.lua" ]] || return 1
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    case "$(compositor_hyprland_config_state "$dest")" in
+        foreign)
+            [[ "$take" == take ]] || { COMPOSITOR_CONFIG_RESULT=foreign; return 0; }
+            if [[ -d "$dest/config.d" && ! -f "$dest/.inir-sums" ]]; then
+                mv "$dest/config.d" "$dest/config.d.inir-old-$stamp" || return 1
+            fi
+            COMPOSITOR_CONFIG_BACKUP="$dest/hyprland.lua.inir-old-$stamp"
+            mv "$dest/hyprland.lua" "$COMPOSITOR_CONFIG_BACKUP" || return 1 ;;
+        old)
+            COMPOSITOR_CONFIG_BACKUP="$dest/hyprland.lua.inir-old-$stamp"
+            mv "$dest/hyprland.lua" "$COMPOSITOR_CONFIG_BACKUP" || return 1 ;;
+    esac
+    _compositor_install_config "$src" "$dest" hyprland.lua lua
+}
+
+compositor_hyprland_session_start() {
+    local src="$1" dest="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
+    [[ "$(compositor_name)" == hyprland ]] || return 0
+    compositor_hyprland_wanted || return 0
+    compositor_install_hyprland_config "$src" "$dest" || return 1
+    local colors="${src%/defaults/hyprland}/scripts/colors/modules/17-hyprland.sh" synced=""
+    [[ -f "$colors" ]] && bash "$colors" >/dev/null 2>&1 || true
+    [[ -f "$dest/config.d/60-from-niri.lua" ]] || synced=new
+    compositor_sync_hyprland_from_niri "$dest" >/dev/null 2>&1 || synced=""
+    [[ "$COMPOSITOR_CONFIG_RESULT" == current && -z "$synced" ]] || hyprctl reload >/dev/null 2>&1 || true
+}
+
+# Writes MAIN and config.d/*.EXT from SRC into DEST by the rules above.
+_compositor_install_config() {
+    local src="$1" dest="$2" main="$3" ext="$4"
+    local sums="$dest/.inir-sums" rel want have recorded new_sums="" changed=false fresh=false
+    [[ -f "$dest/$main" ]] || fresh=true
     mkdir -p "$dest/config.d" || return 1
     while IFS= read -r rel; do
         want=$(sha256sum < "$src/$rel" | cut -d' ' -f1)
@@ -150,20 +241,21 @@ compositor_install_umbriel_config() {
         cp -f "$src/$rel" "$dest/$rel" || return 1
         new_sums+="$want $rel"$'\n'
         changed=true
-    done < <(cd "$src" && find config.toml config.d -type f -name '*.toml' ! -name '90-user-extra.toml' | sort)
-    if [[ ! -f "$dest/config.d/90-user-extra.toml" && -f "$src/config.d/90-user-extra.toml" ]]; then
-        cp "$src/config.d/90-user-extra.toml" "$dest/config.d/90-user-extra.toml" || return 1
+    done < <(cd "$src" && find "$main" config.d -type f -name "*.$ext" ! -name "90-user-extra.$ext" | sort)
+    if [[ ! -f "$dest/config.d/90-user-extra.$ext" && -f "$src/config.d/90-user-extra.$ext" ]]; then
+        cp "$src/config.d/90-user-extra.$ext" "$dest/config.d/90-user-extra.$ext" || return 1
     fi
     printf '%s' "$new_sums" > "$sums"
-    if $replaced; then COMPOSITOR_CONFIG_RESULT=replaced
+    if [[ -n "$COMPOSITOR_CONFIG_BACKUP" ]]; then COMPOSITOR_CONFIG_RESULT=replaced
     elif $fresh; then COMPOSITOR_CONFIG_RESULT=installed
     elif $changed; then COMPOSITOR_CONFIG_RESULT=updated
     else COMPOSITOR_CONFIG_RESULT=current
     fi
 }
 
-# Installs the Umbriel package where iNiR knows how: a distribution repository first (CachyOS ships it), then the
-# AUR. Elsewhere it prints where Umbriel's own guide is and fails.
+# Installs Umbriel and its screen-sharing portal where iNiR knows how: a distribution repository first (CachyOS ships
+# it), then the AUR; Terra on Fedora; Noctalia's APT repository on Debian and Ubuntu; AerynOS and Void, which don't
+# package it, build both (provider_umbriel). Elsewhere it prints where Umbriel's own guide is and fails.
 compositor_install_umbriel_package() {
     command -v umbriel >/dev/null 2>&1 && umbriel --version >/dev/null 2>&1 && return 0
     local guide="https://docs.noctalia.dev/umbriel/installation/"
@@ -194,6 +286,49 @@ compositor_install_umbriel_package() {
                 || { echo "Could not add Terra; see $guide" >&2; return 1; }
         fi
         sudo dnf install -y umbriel-nightly && return 0
+        return 1
+    fi
+    if command -v apt-get >/dev/null 2>&1; then
+        # Noctalia's own APT repository, added the way Umbriel's guide says: Debian trixie and Ubuntu 26.04 (from its
+        # backports suites, which apt only takes when asked), sid and Ubuntu 26.10 (and what is built on them). Debian
+        # testing and older Ubuntu have no build there.
+        local codename suite target=() keyring=/usr/share/keyrings/nickh-archive-keyring.gpg
+        codename="$(. /etc/os-release 2>/dev/null; echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")"
+        apt-cache policy 2>/dev/null | grep -q ' a=unstable,' && codename=sid
+        case "$codename" in
+            trixie|resolute) suite="$codename"; target=(-t "$codename-backports") ;;
+            sid) suite=unstable ;;
+            stonking) suite=stonking ;;
+            *) echo "Noctalia's APT repository has no Umbriel for ${codename:-this release}; its guide: $guide" >&2; return 1 ;;
+        esac
+        if [[ ! -f "$keyring" ]]; then
+            local deb; deb="$(mktemp --suffix=.deb)" || return 1
+            curl -fsSL --max-time 60 -o "$deb" https://pkg.noctalia.dev/deb/nickh-archive-keyring.deb \
+                && sudo dpkg -i "$deb" >/dev/null; rm -f "$deb"
+            [[ -f "$keyring" ]] || { echo "Could not add Noctalia's APT key; see $guide" >&2; return 1; }
+        fi
+        [[ -f "/etc/apt/sources.list.d/noctalia-$suite.sources" ]] \
+            || sudo curl -fsSL --max-time 60 -o "/etc/apt/sources.list.d/noctalia-$suite.sources" \
+                "https://pkg.noctalia.dev/deb/noctalia-$suite.sources" \
+            || { echo "Could not add Noctalia's APT repository; see $guide" >&2; return 1; }
+        sudo apt-get update -qq && sudo apt-get install -y "${target[@]}" umbriel xdg-desktop-portal-umbriel && return 0
+        return 1
+    fi
+    local dist=""
+    command -v moss >/dev/null 2>&1 && dist=aerynos
+    command -v xbps-install >/dev/null 2>&1 && dist=void
+    if [[ -n "$dist" ]]; then
+        # setup's own recipe; `inir compositor add umbriel` has none of setup's log helpers, so plain ones stand in
+        local repo="${BASH_SOURCE[0]%/scripts/lib/*}"
+        (
+            declare -F log_warning >/dev/null || log_warning() { echo "$*" >&2; }
+            declare -F log_success >/dev/null || log_success() { echo "$*"; }
+            declare -F tui_info >/dev/null || tui_info() { echo "$*"; }
+            declare -F pkg_sudo >/dev/null || pkg_sudo() { sudo "$@"; }
+            source "$repo/sdata/lib/user-providers.sh" && source "$repo/sdata/dist-$dist/providers.sh" \
+                && provider_umbriel
+        ) && return 0
+        echo "Umbriel could not be built here; its guide: $guide" >&2
         return 1
     fi
     echo "Install Umbriel the way its guide says for your distribution: $guide" >&2
@@ -251,4 +386,49 @@ compositor_sync_umbriel_from_niri() {
         + ($rep | to_entries | map("\(.key) = \(.value)"))
       | .[]' > "$out.tmp" || { rm -f "$out.tmp"; return 1; }
     mv -f "$out.tmp" "$out"
+}
+
+compositor_sync_hyprland_from_niri() {
+    local dest="${1:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr}"
+    local lib; lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local repo="${lib%/scripts/lib}" niri_dir="${XDG_CONFIG_HOME:-$HOME/.config}/niri"
+    local binds out="$dest/config.d/60-from-niri.lua" input_file
+    [[ -d "$dest/config.d" && -d "$niri_dir" ]] || return 1
+    command -v jq >/dev/null 2>&1 || return 1
+    binds="$("$lib/accel-run" niri-config get-binds 2>/dev/null)" || return 1
+    input_file="$niri_dir/config.d/10-input-and-cursor.kdl"; [[ -f "$input_file" ]] || input_file="$niri_dir/config.kdl"
+    jq -nr --argjson user "$binds" \
+        --rawfile niriDef "$repo/defaults/niri/config.d/70-binds.kdl" \
+        --rawfile input "$(readlink -f "$input_file" 2>/dev/null || echo /dev/null)" '
+      def words: [scan("\"((?:[^\"\\\\]|\\\\.)*)\"") | .[0]];
+      def norm: gsub("\\s+"; " ") | sub("^ "; "") | sub(" ?;?$"; "");
+      def shq: if test("^[A-Za-z0-9_./:@%+=,-]+$") then . else "\u0027" + gsub("\u0027"; "\u0027\\\\\u0027\u0027") + "\u0027" end;
+      def lq: "\"" + (gsub("\\\\"; "\\\\\\\\") | gsub("\""; "\\\"")) + "\"";
+      def hkey: split("+") | map(
+          {Mod: "SUPER", Super: "SUPER", Win: "SUPER", Shift: "SHIFT", Ctrl: "CTRL", Control: "CTRL", Alt: "ALT",
+           WheelScrollDown: "mouse_down", WheelScrollUp: "mouse_up", WheelScrollLeft: "mouse_left", WheelScrollRight: "mouse_right"}[.] // .)
+        | join(" + ");
+      ($niriDef | split("\n") | map(select(test("^\\s*//") | not)
+        | capture("^\\s*(?<k>[A-Za-z0-9_+]+)[^{]*\\{\\s*(?<a>[^}]*?)\\s*\\}") // empty
+        | {key: .k, value: (.a | norm)}) | from_entries) as $nd
+      | ($user.binds | map(select(.commented | not))) as $ub
+      | ($ub | map(.key_combo)) as $have
+      | [ $ub[] | (.action | norm) as $a
+          | select(($a | startswith("spawn")) and $a != $nd[.key_combo])
+          | (if ($a | startswith("spawn-sh ")) then ($a | words | .[0]) else ($a | words | map(shq) | join(" ")) end) as $cmd
+          | (.key_combo | hkey) as $k
+          | "pcall(hl.unbind, \($k | lq))",
+            "hl.bind(\($k | lq), hl.dsp.exec_cmd(\($cmd | lq)), { description = \("\(.category // "Other"): \(if (.description // "") == "" then $cmd else .description end)" | lq)"
+              + (if (.options | test("allow-when-locked=true")) then ", locked = true" else "" end) + " })" ] as $lines
+      | [ $nd | keys[] | select(($have | index(.)) == null) | "pcall(hl.unbind, \(hkey | lq))" ] as $gone
+      | ($input | [scan("(?m)^\\s*(layout|variant|options)\\s+\"([^\"]*)\"")] | map({key: ("kb_" + .[0]), value: (.[1] | lq)}) | from_entries) as $xkb
+      | ($input | [scan("(?m)^\\s*(repeat-delay|repeat-rate)\\s+([0-9]+)")] | map({key: (.[0] | gsub("-"; "_")), value: .[1]}) | from_entries) as $rep
+      | (if ($input | test("(?m)^\\s*numlock\\s*$")) then "true" else "false" end) as $numlock
+      | ["-- Written by iNiR from your Niri config (inir compositor sync): your keyboard and the keys you added there.",
+         "-- Edits here are lost on the next sync; your own changes go in 90-user-extra.lua.", "",
+         "hl.config({ input = { " + (($xkb + $rep + {numlock_by_default: $numlock}) | to_entries | map("\(.key) = \(.value)") | join(", ")) + " } })"]
+        + (if ($lines | length) > 0 then ["", "-- Keys you added or changed in Niri."] + $lines else [] end)
+        + (if ($gone | length) > 0 then ["", "-- Keys you removed from iNiR'"'"'s Niri defaults."] + $gone else [] end)
+      | .[]' > "$out.tmp" || { rm -f "$out.tmp"; return 1; }
+    if cmp -s "$out.tmp" "$out"; then rm -f "$out.tmp"; else mv -f "$out.tmp" "$out"; fi
 }

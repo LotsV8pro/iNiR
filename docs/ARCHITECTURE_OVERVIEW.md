@@ -21,7 +21,7 @@ Each part is its own repository and reaches your machine prebuilt; nothing compi
 | Piece | Job | Reaches you through |
 |---|---|---|
 | iNiR (this repo) | The base, in QML, plus setup and update | `git clone` + `./setup install`, then `inir update` |
-| [inir-hub](https://github.com/snowarch/inir-hub) | Every plugin: the three families, components, themes, widgets, web apps | [inir.space/hub](https://inir.space/hub); setup and update install the families your config uses |
+| [inir-hub](https://github.com/snowarch/inir-hub) | Every plugin: the four families, components, themes, widgets, web apps | [inir.space/hub](https://inir.space/hub); setup and update install the families your config uses |
 | [qs-rs](https://github.com/snowarch/qs-rs) | The runtime: Quickshell rewritten in Rust, bundled with its own Qt | A release bundle, pinned by sha256 in `sdata/prebuilt.json` |
 | [inir-accel](https://github.com/snowarch/inir-accel) | What the shell runs in the background: colours, thumbnails, sensors, search | A release binary, pinned the same way |
 | [inir-cli](https://github.com/snowarch/inir-cli) | The `inir` command: IPC, doctor, update, `inir hub` | A release binary, pinned the same way |
@@ -29,7 +29,7 @@ Each part is its own repository and reaches your machine prebuilt; nothing compi
 
 ## The base and the plugins
 
-- **Material (ii)**: the default. Bar on an edge, sidebars, overview, nine global styles.
+- **Material (ii)**: the default. Bar on an edge, sidebars, overview, ten global styles.
 - **Waffle**: Windows 11 layouts, with a taskbar at the bottom.
 - **iRiS**: one Island that sits on any edge or becomes a full-width bar, plus a Dock.
 

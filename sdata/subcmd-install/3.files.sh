@@ -232,11 +232,16 @@ case "${SKIP_QUICKSHELL}" in
     fi
 
     # The base carries no family: the binary brings them from the hub (sdata/lib/hub-plugins.sh)
-    install_inir_cli_binary || log_warning "Could not fetch the inir binary; the Hub needs it"
+    if ! require_inir_cli_binary; then
+      log_error "Could not install the inir command iNiR runs on (the reason is just above); run ./setup install again once it is solved"
+      return 1
+    fi
     # shellcheck disable=SC2086
-    if hub_needed="$(hub_plugins_needed "$II_TARGET" "$II_SOURCE" all-families)" \
+    if hub_needed="$(hub_plugins_needed "$II_TARGET" "$II_SOURCE")" \
         && hub_fetch_plugins "$(get_repo_version)" $hub_needed && hub_install_plugins $hub_needed; then
       log_success "Families installed from the hub"
+      hub_dropped="$(hub_drop_unasked "$II_TARGET" | paste -sd ',' | sed 's/,/, /g')"
+      [[ -z "$hub_dropped" ]] || log_info "Removed what an earlier update installed without asking: ${hub_dropped}. The Hub brings any of them back"
     else
       log_error "Could not install the families from the hub, so the shell has nothing to show. Run ./setup install again once online"
       return 1
@@ -417,7 +422,7 @@ esac
 # installed) is kept in the file "compositor" of iNiR's config dir. Niri alone leaves Umbriel as it is. Otherwise iNiR's
 # config goes in when Umbriel is installed without a config of their own, or already runs iNiR's; with no pick at all
 # a later Umbriel login sets it up by itself. The package comes from the distribution or the AUR where iNiR knows
-# how; its config keeps whatever the person changed.
+# how (AerynOS and Void: built with its portal from pinned commits); its config keeps whatever the person changed.
 source ./scripts/lib/compositor.sh
 local _umbriel_state
 _umbriel_state="$(compositor_umbriel_config_state "${XDG_CONFIG_HOME}/umbriel")"
@@ -1274,3 +1279,6 @@ if ! ${quiet:-false}; then
   fi
 
 fi  # end quiet check
+
+# ./setup reads a non-zero return as this step failing: only an explicit return 1 above may give one.
+return 0

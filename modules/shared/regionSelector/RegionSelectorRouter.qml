@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
 import qs
 import qs.modules.common
@@ -14,11 +13,25 @@ Scope {
     function open(action, mode): void {
         GlobalStates.regionSelectorAction = action
         GlobalStates.regionSelectorMode = mode
+        GlobalStates.regionSelectorWholeScreen = false
         GlobalStates.regionSelectorOpen = true
     }
     // Dedicated screenshot calls are always a rectangular capture. The unified
     // menu is the only entry point allowed to restore a previous toolbar choice.
     function screenshot(): void { GlobalStates.openRegionScreenshot() }
+    function screen(): void { GlobalStates.openScreenScreenshot() }
+    // Niri shoots a window itself; on Umbriel and Rin a window's id is the identifier grim captures it by.
+    function window(): void {
+        if (CompositorService.niriNative) {
+            Quickshell.execDetached(["niri", "msg", "action", "screenshot-window"])
+            return
+        }
+        const focused = (NiriService.windows ?? []).find(w => w.is_focused)
+        const key = focused ? NiriService.umbrielWindowKey(focused.id) : null
+        const size = focused?.layout?.window_size
+        if (key && size?.[0] > 0 && size?.[1] > 0)
+            GlobalStates.openWindowScreenshot(String(key), size)
+    }
     function search(): void {
         open(RegionSelection.SnipAction.Search,
             (Config.options?.search?.imageSearch?.useCircleSelection ?? false)
@@ -42,6 +55,10 @@ Scope {
         target: "region"
         /// Take a rectangular region screenshot
         function screenshot(): void { root.screenshot() }
+        /// Screenshot the focused screen whole: saved and copied, nothing to draw
+        function screen(): void { root.screen() }
+        /// Screenshot the focused window: its own pixels, saved and copied
+        function window(): void { root.window() }
         /// Image search (Google Lens)
         function search(): void { root.search() }
         /// Start a region capture for Google Lens
@@ -65,18 +82,6 @@ Scope {
                 action: GlobalStates.regionSelectorAction,
                 mode: GlobalStates.regionSelectorMode
             })
-        }
-    }
-
-    Loader {
-        active: CompositorService.isHyprland
-        sourceComponent: Item {
-            GlobalShortcut { name: "regionScreenshot"; description: "Takes a screenshot of the selected region"; onPressed: root.screenshot() }
-            GlobalShortcut { name: "regionSearch"; description: "Searches the selected region"; onPressed: root.search() }
-            GlobalShortcut { name: "regionOcr"; description: "Recognizes text in the selected region"; onPressed: root.ocr() }
-            GlobalShortcut { name: "regionRecord"; description: "Records the selected region"; onPressed: root.record() }
-            GlobalShortcut { name: "regionRecordWithSound"; description: "Records the selected region with the configured audio profile"; onPressed: root.recordWithSound() }
-            GlobalShortcut { name: "regionMenu"; description: "Opens the unified snip menu"; onPressed: root.menu() }
         }
     }
 }

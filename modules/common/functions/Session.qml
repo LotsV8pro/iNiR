@@ -18,13 +18,7 @@ Singleton {
         id: _hibernateMonitorsOffTimer
         interval: 450
         repeat: false
-        onTriggered: {
-            if (CompositorService.isNiri) {
-                Quickshell.execDetached(["niri", "msg", "action", "power-off-monitors"])
-            } else if (CompositorService.isHyprland) {
-                Quickshell.execDetached(["hyprctl", "dispatch", "dpms", "off"])
-            }
-        }
+        onTriggered: CompositorService.powerOffMonitors()
     }
 
     Timer {
@@ -76,18 +70,8 @@ Singleton {
         ])
     }
 
-    function closeAllWindows() {
-        // Sólo tiene sentido en sesiones Hyprland; en Niri no hay HyprlandData
-        if (!CompositorService.isHyprland)
-            return;
-
-        HyprlandData.windowList.map(w => w.pid).forEach(pid => {
-            Quickshell.execDetached(["kill", pid]);
-        });
-    }
-
     function lock() {
-        Quickshell.execDetached([Quickshell.shellPath("scripts/inir"), "lock", "activate"]);
+        ShellExec.ipc("lock", "activate");
     }
 
     function suspend() {
@@ -100,13 +84,7 @@ Singleton {
     }
 
     function logout() {
-        if (CompositorService.isNiri) {
-            NiriService.quit();
-            return;
-        }
-
-        closeAllWindows();
-        Quickshell.execDetached(["pkill", "-i", "Hyprland"]);
+        NiriService.quit();
     }
 
     function launchTaskManager() {
@@ -126,17 +104,14 @@ Singleton {
     }
 
     function poweroff() {
-        closeAllWindows();
         powerAction(["poweroff"])
     }
 
     function reboot() {
-        closeAllWindows();
         powerAction(["reboot"])
     }
 
     function rebootToFirmware() {
-        closeAllWindows();
         powerAction(["reboot", "--firmware-setup"])
     }
 

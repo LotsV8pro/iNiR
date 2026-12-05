@@ -20,15 +20,17 @@ WidgetQuickControlsLayout {
     tint: root.widget.identityTint
     regularWidth: Math.round(340 * root.d)
     onCloseRequested: root.widget.closeQuickControls()
+    onPageChanged: root.resetScroll()
+    onWidgetChanged: root.resetScroll()
 
     // Keys a page draws itself: the size above the rows, the design, the placement controls.
     readonly property var drawn: ["sizeClass", DesktopWidgetDesign.spec.key, "placementStrategy", "locked", "widgetScale", ...root.widget.ownControlKeys]
-    readonly property var widgetRows: DesktopWidgetOptions.sheetRows(root.widget.configEntryName, "widget", root.drawn).filter(spec => spec.showIf())
-    readonly property var lookRows: DesktopWidgetOptions.sheetRows(root.widget.configEntryName, "look", root.drawn).filter(spec => spec.showIf())
+    readonly property var widgetRows: DesktopWidgetOptions.sheetRows(root.widget.configEntryName, "widget", root.drawn).filter(spec => spec.showIf(root.widget.outputName))
+    readonly property var lookRows: DesktopWidgetOptions.sheetRows(root.widget.configEntryName, "look", root.drawn).filter(spec => spec.showIf(root.widget.outputName))
     readonly property var pages: [
-        { value: "widget", label: Translation.tr("Widget"), visible: !root.widget.locked
-            && (root.widget.sizeChoices.length > 1 || root.widget.ownControls !== null || root.widgetRows.length > 0) },
-        { value: "look", label: Translation.tr("Look"), visible: !root.widget.locked && (root.widget.designChoices.length > 1
+        { value: "widget", label: Translation.tr("Widget"), visible: (!root.widget.locked && root.widget.sizeChoices.length > 1)
+            || root.widget.ownControls !== null || root.widgetRows.length > 0 },
+        { value: "look", label: Translation.tr("Look"), visible: (root.widget.designChoices.length > 1
             || root.widget.semanticPaletteQuickControls || root.lookRows.length > 0) },
         { value: "arrange", label: Translation.tr("Arrange") }
     ]
@@ -37,28 +39,31 @@ WidgetQuickControlsLayout {
         return open.includes(root.widget._quickTab) ? root.widget._quickTab : open[0]
     }
 
-    WidgetQuickTabs {
-        visible: quickTabsPart.url.length === 0 && root.pages.filter(entry => entry.visible !== false).length > 1
-        current: root.page
-        model: root.pages
-        onPicked: value => root.widget._quickTab = value
-    }
-    FamilyPart {
-        id: quickTabsPart
-        visible: when
-        when: root.pages.filter(entry => entry.visible !== false).length > 1
-        Layout.fillWidth: true
-        part: "control.segmented"
-        props: ({ options: root.pages.filter(entry => entry.visible !== false), current: root.page,
-            accessibleName: Translation.tr("Quick controls") })
-        Connections {
-            target: quickTabsPart.item
-            function onPicked(value: var): void { root.widget._quickTab = value }
+    navigationVisible: root.pages.filter(entry => entry.visible !== false).length > 1
+    navigationData: [
+        WidgetQuickTabs {
+            visible: quickTabsPart.url.length === 0 && root.pages.filter(entry => entry.visible !== false).length > 1
+            current: root.page
+            model: root.pages
+            onPicked: value => root.widget._quickTab = value
+        },
+        FamilyPart {
+            id: quickTabsPart
+            visible: when
+            when: root.pages.filter(entry => entry.visible !== false).length > 1
+            Layout.fillWidth: true
+            part: "control.segmented"
+            props: ({ options: root.pages.filter(entry => entry.visible !== false), current: root.page,
+                accessibleName: Translation.tr("Quick controls") })
+            Connections {
+                target: quickTabsPart.item
+                function onPicked(value: var): void { root.widget._quickTab = value }
+            }
         }
-    }
+    ]
 
     WidgetQuickSection {
-        visible: root.page === "widget" && root.widget.sizeChoices.length > 1
+        visible: root.page === "widget" && !root.widget.locked && root.widget.sizeChoices.length > 1
         Layout.fillWidth: true
         title: Translation.tr("Size")
         detail: root.widget.sizeLabels[root.widget.sizeClass] ?? ""
@@ -81,7 +86,7 @@ WidgetQuickControlsLayout {
         active: root.page === "widget"
         visible: active
         Layout.fillWidth: true
-        sourceComponent: WidgetOptionList { specs: root.widgetRows }
+        sourceComponent: WidgetOptionList { specs: root.widgetRows; outputName: root.widget.outputName }
     }
 
     ColumnLayout {
@@ -94,6 +99,7 @@ WidgetQuickControlsLayout {
             title: Translation.tr("Design")
             detail: root.widget.widgetDesignShared ? Translation.tr("Same as every widget") : Translation.tr("This widget only")
             WidgetQuickChoices {
+                maxColumns: root.width >= Math.round(330 * root.d) ? 3 : 2
                 current: root.widget.widgetDesign
                 model: root.widget.designChoices
                 onPicked: value => root.widget.pickDesign(value)
@@ -106,64 +112,65 @@ WidgetQuickControlsLayout {
                 onClicked: root.widget.useDesignEverywhere()
             }
         }
-
-        WidgetQuickSection {
-            visible: root.widget.semanticPaletteQuickControls
-            title: Translation.tr("Colors")
-            detail: root.widget.widgetPalettePresetLabel
-
-            GridLayout {
-                Layout.fillWidth: true
-                columns: 2
-                columnSpacing: 4
-                rowSpacing: 4
-
-                Repeater {
-                    model: root.widget.widgetPalettePresets
-
-                    delegate: WidgetQuickChoice {
-                        id: palettePresetButton
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        Layout.maximumWidth: Number.POSITIVE_INFINITY
-                        label: modelData.label
-                        selected: root.widget.widgetPalettePreset === modelData.value
-                        sidePadding: Math.round(12 * root.d) + swatches.width + 6
-                        onClicked: root.widget.applyWidgetPalettePreset(modelData.value)
-
-                        Row {
-                            id: swatches
-                            anchors.left: parent.left
-                            anchors.leftMargin: Math.round(10 * root.d)
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: -3
-                            Repeater {
-                                model: palettePresetButton.modelData.roles
-                                Rectangle {
-                                    required property var modelData
-                                    required property int index
-                                    width: 12
-                                    height: 12
-                                    radius: 6
-                                    color: root.widget.widgetSemanticColor(modelData)
-                                    border.width: 1
-                                    border.color: Qt.rgba(0, 0, 0, 0.25)
-                                    z: 3 - index
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     Loader {
         active: root.page === "look"
         visible: active
         Layout.fillWidth: true
-        sourceComponent: WidgetOptionList { specs: root.lookRows }
+        sourceComponent: WidgetOptionList { specs: root.lookRows; outputName: root.widget.outputName }
+    }
+
+    WidgetQuickSection {
+        visible: root.page === "look" && root.widget.semanticPaletteQuickControls
+        Layout.fillWidth: true
+        title: Translation.tr("Colors")
+        detail: root.widget.widgetPalettePresetLabel
+
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            columnSpacing: 4
+            rowSpacing: 4
+
+            Repeater {
+                model: root.widget.widgetPalettePresets
+
+                delegate: WidgetQuickChoice {
+                    id: palettePresetButton
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.maximumWidth: Number.POSITIVE_INFINITY
+                    label: modelData.label
+                    selected: root.widget.widgetPalettePreset === modelData.value
+                    leftPadding: Math.round(16 * root.d) + swatches.width
+                    onClicked: root.widget.applyWidgetPalettePreset(modelData.value)
+
+                    Row {
+                        id: swatches
+                        anchors.left: parent.left
+                        anchors.leftMargin: Math.round(10 * root.d)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: -3
+                        Repeater {
+                            model: palettePresetButton.modelData.roles
+                            Rectangle {
+                                required property var modelData
+                                required property int index
+                                width: 12
+                                height: 12
+                                radius: 6
+                                color: root.widget.widgetSemanticColor(modelData)
+                                border.width: 1
+                                border.color: Qt.rgba(0, 0, 0, 0.25)
+                                z: 3 - index
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     WidgetPlacementControls {

@@ -5,7 +5,6 @@ import qs.modules.common
 import qs.services
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
 
 Singleton {
@@ -17,6 +16,10 @@ Singleton {
     // Startup lifecycle — singleton preserves one-shot state across hot reloads.
     property bool bootGreetingOpen: false
     property bool bootGreetingDone: false
+    property bool bootGreetingStill: false // the welcome's entrance played: the shell builds the desktop under it from here
+    property bool desktopReady: false // the chosen family's first surfaces stood once this session: the welcome opens onto them
+    property bool bootChimed: false // the session's boot sound played once (Audio "boot")
+    property bool restOpen: false // the family's rest screen over every screen; Idle opens it, any input closes it
     property bool startupLockDone: false
     property bool barOpen: true
     property bool crosshairOpen: false
@@ -165,7 +168,7 @@ Singleton {
             const args = ["env", `QS_SETTINGS_PAGE=${key.length > 0 ? key : index}`]
             if (requestedSection.length > 0)
                 args.push(`QS_SETTINGS_SECTION=${requestedSection}`)
-            args.push(Quickshell.shellPath("scripts/inir"), "settings-window")
+            args.push(Directories.inir, "settings-window")
             Quickshell.execDetached(args)
         }
     }
@@ -175,7 +178,7 @@ Singleton {
             if (root.settingsOverlayOpen) root.settingsRaiseRequest++
             root.settingsOverlayOpen = true
         } else {
-            Quickshell.execDetached([Quickshell.shellPath("scripts/inir"), "settings-window"])
+            Quickshell.execDetached([Directories.inir, "settings-window"])
         }
     }
 
@@ -184,7 +187,7 @@ Singleton {
             if (root.settingsOverlayOpen && root.settingsWindowBehind) root.settingsRaiseRequest++
             else root.settingsOverlayOpen = !root.settingsOverlayOpen
         } else {
-            Quickshell.execDetached([Quickshell.shellPath("scripts/inir"), "settings-window", "--toggle"])
+            Quickshell.execDetached([Directories.inir, "settings-window", "--toggle"])
         }
     }
 
@@ -218,6 +221,32 @@ Singleton {
     function openRegionScreenshot(): void {
         regionSelectorAction = 0
         regionSelectorMode = 0
+        regionSelectorWholeScreen = false
+        regionSelectorOpen = true
+    }
+
+    // The focused screen whole (`region screen`, Ctrl+Print on Umbriel and Rin): the selector opens on that screen
+    // alone, draws nothing and snips at once, so the shot is saved and copied like any region.
+    property bool regionSelectorWholeScreen: false
+    // The focused window whole (`region window`, Alt+Print): { key, size } of a window grim captures by its
+    // foreign-toplevel identifier, so the shot holds its own pixels and nothing over it.
+    property var regionSelectorWindow: null
+    onRegionSelectorOpenChanged: if (!regionSelectorOpen) {
+        regionSelectorWholeScreen = false
+        regionSelectorWindow = null
+    }
+    function openScreenScreenshot(): void {
+        regionSelectorAction = 0
+        regionSelectorMode = 0
+        regionSelectorWindow = null
+        regionSelectorWholeScreen = true
+        regionSelectorOpen = true
+    }
+    function openWindowScreenshot(key: string, size: var): void {
+        regionSelectorAction = 0
+        regionSelectorMode = 0
+        regionSelectorWindow = { key: key, size: size }
+        regionSelectorWholeScreen = true
         regionSelectorOpen = true
     }
 
@@ -235,6 +264,7 @@ Singleton {
         }
         regionSelectorAction = action
         regionSelectorMode = mode
+        regionSelectorWholeScreen = false
         regionSelectorOpen = true
     }
     property bool tilingOverlayPickerOpen: false
@@ -276,15 +306,18 @@ Singleton {
     function setWidgetEditMode(enabled: bool): void {
         if (enabled) {
             shellLayoutEditMode = false
+            settingsOverlayOpen = false
         }
-        else {
+        widgetEditMode = enabled
+        // Leaving lets the selection go after the mode: a desk that saw the selection drop while it still stood
+        // dressed the widget under the pointer on its way out.
+        if (!enabled) {
             selectedDesktopWidget = ""
             selectedDesktopItem = ""
             desktopWidgetQuickControls = ""
             widgetSearchOpen = false
             widgetSearchText = ""
         }
-        widgetEditMode = enabled
     }
 
     function selectDesktopWidget(instanceKey: string): void {
@@ -419,8 +452,6 @@ Singleton {
         let name = ""
         if (CompositorService.isNiri)
             name = NiriService.currentOutput ?? ""
-        else if (CompositorService.isHyprland)
-            name = Hyprland.focusedMonitor?.name ?? ""
         return Quickshell.screens.find(screen => (screen?.name ?? "") === name)
             ?? root.primaryScreen
             ?? Quickshell.screens[0]
@@ -614,31 +645,7 @@ Singleton {
     }
 
     property real screenZoom: 1
-    onScreenZoomChanged: {
-        // Niri doesn't have native zoom support like Hyprland's cursor:zoom_factor
-        // The IPC handler still works but zoom is Hyprland-only for now
-        if (!CompositorService.isHyprland)
-            return;
-        Quickshell.execDetached(["hyprctl", "keyword", "cursor:zoom_factor", root.screenZoom.toString()]);
-    }
-    Behavior on screenZoom {
-        animation: NumberAnimation { duration: Appearance.animation.elementMoveFast.duration; easing.type: Appearance.animation.elementMoveFast.type; easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve }
-    }
-
-    Loader {
-        active: CompositorService.isHyprland
-        sourceComponent: GlobalShortcut {
-            name: "workspaceNumber"
-            description: "Hold to show workspace numbers, release to show icons"
-
-            onPressed: {
-                root.superDown = true
-            }
-            onReleased: {
-                root.superDown = false
-            }
-        }
-    }
+    onScreenZoomChanged: NiriService.setCursorZoom(root.screenZoom)
 
     /// Screen zoom. Accessibility feature, or for reading tiny UI without pretending your monitor is the problem.
     IpcHandler {

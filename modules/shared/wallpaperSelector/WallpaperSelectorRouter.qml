@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
 import qs
 import qs.modules.common
@@ -50,8 +49,9 @@ Scope {
 
     function _openOnFocusedMonitor(surface: string,
             launcherMode: string): void {
-        // Umbriel's focused output is already in the model; Niri's is asked for (the model lags a pointer move).
-        if (CompositorService.isUmbriel) {
+        // Umbriel's, Rin's and Hyprland's focused output is already in the model; Niri's is asked for (the model lags a
+        // pointer move).
+        if (CompositorService.isNiri && !CompositorService.niriNative) {
             root._openResolvedSurface(surface, NiriService.currentOutput || root.defaultMonitorName, launcherMode)
             return
         }
@@ -309,14 +309,5 @@ Scope {
         }
         /// Close coverflow selector
         function close(): void { GlobalStates.coverflowSelectorOpen = false }
-    }
-
-    Loader {
-        active: CompositorService.isHyprland
-        sourceComponent: Item {
-            GlobalShortcut { name: "wallpaperSelectorToggle"; description: "Toggle wallpaper selector"; onPressed: root.toggle() }
-            GlobalShortcut { name: "wallpaperSelectorRandom"; description: "Select random wallpaper in current folder"; onPressed: Wallpapers.randomFromCurrentFolder() }
-            GlobalShortcut { name: "coverflowSelectorToggle"; description: "Toggle coverflow wallpaper selector"; onPressed: root.toggleCoverflow() }
-        }
     }
 }

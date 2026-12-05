@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Quickshell
 import qs.services
 import qs.modules.common
+import qs.modules.common.functions
 import qs.modules.common.widgets
 import qs.modules.shared.background.widgets
 /**
@@ -268,8 +269,7 @@ AbstractBackgroundWidget {
                         anchors.fill: parent
                         anchors.margins: 3
                         source: root.customPath.length > 0
-                            ? (root.customPath.startsWith("file://")
-                                ? root.customPath : "file://" + root.customPath)
+                            ? FileUtils.fileUrl(root.customPath)
                             : root._poseSource(root._effectivePose)
                         fillMode: Image.PreserveAspectFit
                         asynchronous: true
@@ -576,6 +576,7 @@ AbstractBackgroundWidget {
     WidgetSurface {
         widget: root
         anchors.fill: parent
+        visible: root.familyFaceDesign !== "waffle"
         surfaceAccent: root.widgetAccent3
         shown: root.backgroundOpacity > 0 || root.borderWidth > 0 || root.effectiveBlur
     }
@@ -586,7 +587,7 @@ AbstractBackgroundWidget {
         anchors.margins: Math.round(6 * root.scaleFactor)
         source: {
             if (root.customPath.length > 0)
-                return root.customPath.startsWith("file://") ? root.customPath : "file://" + root.customPath
+                return FileUtils.fileUrl(root.customPath)
             if (!MascotCatalog.ready) return ""
             const p = root._reactPose.length > 0 ? root._reactPose : root._effectivePose
             return MascotCatalog.sourceFor(p)
@@ -620,7 +621,7 @@ AbstractBackgroundWidget {
         enabled: !GlobalStates.widgetEditMode && sprite.visible
         onTapped: {
             if (root.customPath.length > 0) {
-                Quickshell.execDetached([Quickshell.shellPath("scripts/inir"), "mascot", "poke"])
+                ShellExec.ipc("mascot", "poke")
             } else {
                 root._reactToClick()
             }

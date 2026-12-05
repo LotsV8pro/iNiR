@@ -17,6 +17,7 @@ RowLayout {
     property bool animateWidth: false
     property alias searchInput: searchInput
     property string searchingText
+    property var activateExactComponent: null
 
     function forceFocus() {
         searchInput.forceActiveFocus();
@@ -90,6 +91,11 @@ RowLayout {
         onTextChanged: root.searchingText = text
 
         Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier
+                    && !event.isAutoRepeat && root.activateExactComponent?.()) {
+                event.accepted = true
+                return
+            }
             if (actionModeView?.visible) {
                 if (event.key === Qt.Key_Tab) {
                     actionModeView.selectedCategoryIndex = (actionModeView.selectedCategoryIndex + 1) % actionModeView.categoryList.length
@@ -126,8 +132,7 @@ RowLayout {
         Layout.bottomMargin: 4
         onClicked: {
             GlobalStates.overviewOpen = false;
-            // Use IPC to trigger region search (works for both Hyprland and Niri)
-            Quickshell.execDetached([Quickshell.shellPath("scripts/inir"), "region", "googleLens"]);
+            ShellExec.ipc("region", "googleLens");
         }
         text: "image_search"
         StyledToolTip {

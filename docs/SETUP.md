@@ -26,6 +26,18 @@ check also posts "Hub updates ready" when there are new versions: run `inir upda
 
 If iNiR came from your distro's package manager, update the shell through that package manager instead.
 
+### Try what is coming next
+
+```bash
+inir channel
+```
+
+It asks between **stable**, the released version, and **prerelease**, where changes land first, and then updates to the
+one you pick. `inir channel prerelease` and `inir channel stable` go straight there. Your config stays, and
+`inir rollback` takes you back too. Edits you made to the checkout stop the switch, and it prints the command that puts
+them aside. Where `inir channel` does not exist yet, it is `git checkout prerelease` in the folder you cloned, then
+`inir update`.
+
 ### Coming from 2.33 without an update
 
 An install without `.git` (copied, not cloned), or one still on 2.33 after the first 3.x fix, gets a fresh clone and
@@ -60,7 +72,19 @@ the release pins, and nothing compiles on your machine. On ARM the shell runs on
 inir doctor
 ```
 
-Checks the install and fixes what it can: missing folders, script permissions, YT Music's yt-dlp and Deno, and version tracking.
+Checks the install and fixes what it can. With a word it looks at that alone: `inir doctor wallpaper`, `inir doctor sound`,
+`inir doctor keys`. `inir doctor --check` changes nothing.
+
+- **The shell**: one that gave up or never started comes back, or the doctor says what it printed.
+- **Wallpaper**: a picture that is gone, a wallpaper daemon that stopped answering or shows another picture, and programs
+  that draw a wallpaper of their own (swaybg, swww, hyprpaper, mpvpaper…). It names the settings that hide a new one.
+- **Settings**: a broken settings file is repaired in place, or the newest good copy returns; the broken one stays beside it.
+- **Other programs**: shells, bars and notification daemons that run beside iNiR stop, and their start at login turns off
+  (Niri's `/-` in front of the line, with a copy of the file beside it).
+- **Session**: sound, file pickers, screen sharing and Bluetooth that failed or are off.
+- **Files**: the shell's files that became root's, a full disk, Niri files that are gone, missing folders, script
+  permissions, YT Music's yt-dlp and Deno, and version tracking.
+
 It also checks that qs-rs starts on its own Qt (if it doesn't, the shell moves to Quickshell until the next update),
 that password prompts get answered (by the shell, or by your own agent), and that inir-accel's helpers match what is installed.
 It checks plasma-integration, a colour emoji font, `niri-session` (not on Void), a power profiles daemon and the fonts
