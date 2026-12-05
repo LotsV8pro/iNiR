@@ -24,6 +24,7 @@ Item {
     property real activeScale: 1.18
     property int falloff: 4
     property bool showPlaceholder: true
+    property bool motion: true
     // A short sheet shows only lines that fit whole where the active one rests.
     property bool wholeLines: false
 
