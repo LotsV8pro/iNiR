@@ -34,13 +34,16 @@ Item {
     // Kept as one texture between its own frames: a surface that redraws for other reasons (a desktop under its
     // widgets) blits it instead of running the screen pass again.
     property bool cached: false
+    property bool replica: false
+    property real gridScale: 1
+    property bool cacheMipmaps: false
     // A GlyphAtlas to share; without one it paints its own.
     property Item atlas: null
     property string fontFamily: "monospace"
 
     readonly property var demo: Glyphs.demo(root.source)
     readonly property bool ownSubject: root.demo !== null || root.source === "word"
-    readonly property real cellWidth: Math.max(4, Number(root.settings.cell) || 10)
+    readonly property real cellWidth: Math.max(0.25, root.gridScale) * Math.max(4, Number(root.settings.cell) || 10)
     readonly property int columns: Math.max(1, Math.min(480, Math.round(root.width / root.cellWidth)))
     readonly property int rows: Math.max(1, Math.min(300, Math.round(root.height / (root.cellWidth * 9 / 7))))
     readonly property var inks: Glyphs.inks(root.settings.palette, root.theme,
@@ -55,17 +58,31 @@ Item {
         || root.settings.camera || root.settings.sway || root.settings.pulse || root.turning
     readonly property bool seen: root.live && root.visible && root.shown
     readonly property bool moving: root.seen && root.settings.motion && (root.smoothMotion || root.settings.shimmer > 0)
-    readonly property real sway: root.moving && root.settings.sway
-        ? (0.7 * Math.sin(root.clock * 0.7) + 0.3 * Math.sin(root.clock * 1.9 + 1)) * Math.PI / 180 : 0
+    readonly property real sway: root.sceneMoving && root.settings.sway
+        ? (0.7 * Math.sin(root.sceneClock * 0.7) + 0.3 * Math.sin(root.sceneClock * 1.9 + 1)) * Math.PI / 180 : 0
     property real clock: 0
     property real grow: 1
+    property var mirroredPhase: null
+    readonly property real sceneClock: root.mirroredPhase?.clock ?? root.clock
+    readonly property real sceneGrow: root.mirroredPhase?.grow ?? root.grow
+    readonly property bool sceneMoving: root.mirroredPhase?.moving ?? root.moving
+    readonly property Item texture: root.cached ? screenCache : null
+    onMirroredPhaseChanged: {
+        if (root.animated) cells.scheduleUpdate()
+        root.redraw()
+    }
+    onSettingsChanged: root.redraw()
+    onSheetChanged: root.redraw()
+    onSetChanged: root.redraw()
+    onInksChanged: root.redraw()
+    onPictureChanged: { cells.scheduleUpdate(); root.redraw() }
     // It is drawing new frames by itself (motion, a video or GIF read, the intro).
     readonly property bool ticking: ticker.running
     // While steps drive it (motion, a video or GIF read) each stage is drawn once per step, by the step. Left live,
     // every stage that redrew asked Qt for one more frame of the whole window after it, and drew itself again in it.
-    readonly property bool paced: (root.moving || (root.animated && root.seen)) && !growing.running
+    readonly property bool paced: ((root.replica && root.mirroredPhase !== null && (root.sceneMoving || root.animated))
+        || root.moving || (root.animated && root.seen)) && !growing.running
     function redraw(): void {
-        stats.scheduleUpdate()
         composed.scheduleUpdate()
         screenCache.scheduleUpdate()
     }
@@ -80,11 +97,14 @@ Item {
     readonly property int readHeight: root.rows * 4
     readonly property int readFps: 15
     property double _lastFrame: 0
+    property double _lastStep: 0
 
     // Each new frame of the glyphs: what copies them (a widget's glass) copies on these, in the frame already drawn.
     signal stepped()
-    function step(ms: real): void {
-        if (root.moving) root.clock += ms / 1000 * root.pace
+    function step(now: real): void {
+        const elapsed = root._lastStep > 0 ? Math.max(0, Math.min(250, now - root._lastStep)) : 0
+        root._lastStep = now
+        if (root.moving) root.clock += elapsed / 1000 * root.pace
         if (root.animated) cells.scheduleUpdate()
         root.redraw()
         root.stepped()
@@ -92,32 +112,38 @@ Item {
     function pictureFrame(): void {
         if (!root.seen) return
         const now = Date.now()
-        root.step(Math.min(250, now - root._lastFrame))
+        root.step(now)
         root._lastFrame = now
     }
 
     Timer {
         id: ticker
-        interval: root.smoothMotion || root.animated ? 66 : Math.max(66, Math.round(1000 / (7 * Math.max(1, root.settings.shimmer / 100))))
+        interval: growing.running ? 33 : root.smoothMotion || root.animated ? 66 : Math.max(66, Math.round(1000 / (7 * Math.max(1, root.settings.shimmer / 100))))
         repeat: true
-        running: root.moving || (root.animated && root.seen) || growing.running
+        running: root.seen && (root.moving || root.animated || growing.running)
+        onRunningChanged: {
+            root._lastStep = running ? Date.now() : 0
+            if (!running) root._lastFrame = 0
+        }
         onTriggered: {
             // While the picture's frames drive it, this only stands in when they stop coming.
-            if (root.framed && Date.now() - root._lastFrame < 150) return
-            root.step(interval)
+            const now = Date.now()
+            if (root.framed && !growing.running && now - root._lastFrame < 150) return
+            root.step(now)
         }
     }
 
     // A new picture comes in the way `settings.intro` says, once.
     function appear(): void {
         growing.stop()
-        if (root.settings.intro === "off") {
+        if (!root.seen || root.settings.intro === "off") {
             root.grow = 1
             return
         }
         root.grow = 0
         growing.start()
     }
+    onSeenChanged: if (!root.seen && growing.running) root.settle()
     function settle(): void {
         growing.stop()
         root.grow = 1
@@ -152,8 +178,8 @@ Item {
         id: formComponent
         ShaderEffect {
             readonly property vector4d view: Qt.vector4d(root.demo?.form < 0 ? 8 : (root.demo?.form ?? 0),
-                root.turning ? root.clock * 0.5 : 0.6,
-                Math.sin(root.clock * 1.6) * (root.demo?.breath ?? 0),
+                root.turning ? root.sceneClock * 0.5 : 0.6,
+                Math.sin(root.sceneClock * 1.6) * (root.demo?.breath ?? 0),
                 root.width / Math.max(1, root.height))
             fragmentShader: Qt.resolvedUrl("GlyphForms.frag.qsb")
         }
@@ -192,7 +218,8 @@ Item {
     }
     ShaderEffectSource {
         id: stats
-        live: !root.paced
+        // Statistics depend on the sampled picture and subject settings, not the animation clock.
+        live: true
         sourceItem: statsStage
         hideSource: true
         smooth: false
@@ -214,8 +241,8 @@ Item {
             root.settings.drift / 100, root.settings.rain / 100)
         readonly property vector4d cut: Qt.vector4d(root.settings.cut / 100 * 0.55, root.settings.cut / 100 * 1.45,
             root.settings.outline ? 1 : 0, ["off", "grow", "scan", "type", "centre", "dissolve"].indexOf(root.settings.intro))
-        readonly property vector4d clock: Qt.vector4d(root.clock, !root.shown ? 0 : root.grow >= 1 ? 2 : root.grow,
-            root.settings.camera && root.settings.motion ? 1 + (Glyphs.cameraAt(root.clock) - 0.6) * 0.875 : 1,
+        readonly property vector4d clock: Qt.vector4d(root.sceneClock, !root.shown ? 0 : root.sceneGrow >= 1 ? 2 : root.sceneGrow,
+            root.settings.camera && root.settings.motion ? 1 + (Glyphs.cameraAt(root.sceneClock) - 0.6) * 0.875 : 1,
             root.width / Math.max(1, root.height))
         readonly property vector4d extra: Qt.vector4d(root.settings.pulse && root.settings.motion ? 1 : 0, 0, 0, 0)
         readonly property color low: root.inks?.ramp[0] ?? "black"       // literal: unused with the picture's colours
@@ -243,7 +270,7 @@ Item {
         readonly property vector4d grid: Qt.vector4d(root.columns, root.rows, root.settings.paper ? 1 : 0, root.plate ? 1 : 0)
         readonly property vector4d screen: Qt.vector4d(root.settings.glow / 100, root.settings.scan / 100,
             root.settings.grain / 100, root.settings.fringe / 100)
-        readonly property vector4d warp: Qt.vector4d(root.settings.curve / 100, root.settings.glitch / 100, root.clock, root.sway)
+        readonly property vector4d warp: Qt.vector4d(root.settings.curve / 100, root.settings.glitch / 100, root.sceneClock, root.sway)
         readonly property color back: root.settings.back
         readonly property var cells: composed
         readonly property var atlas: root.sheet?.texture ?? null
@@ -252,6 +279,7 @@ Item {
     ShaderEffectSource {
         id: screenCache
         anchors.fill: parent
+        mipmap: root.cacheMipmaps
         visible: root.cached
         sourceItem: root.cached ? screenPass : null
         hideSource: root.cached

@@ -7,6 +7,7 @@ import Quickshell.Io
 import qs.modules.common.functions
 import qs.modules.common.models
 import qs.services
+import "widgets/GlyphArt.js" as Glyphs
 
 Singleton {
     id: root
@@ -34,7 +35,30 @@ Singleton {
         depth: 0 // 2^0 = 1 color
         rescaleSize: 10
     }
-    readonly property color wallpaperDominantColor: wallColorQuant?.colors?.[0] ?? colors.colPrimary
+    readonly property color rawWallpaperDominantColor: wallColorQuant?.colors?.[0] ?? colors.colPrimary
+    readonly property color wallpaperDominantColor: root.glyphPaletteColours.length > 0 ? root.wallpaperAccent : root.rawWallpaperDominantColor
+    // A single low-resolution accent source for families that follow the visible wallpaper.
+    // No framebuffer readback, timer, or palette regeneration for each animated Glyph frame.
+    readonly property var glyphColourOptions: Config.options?.background?.effects?.glyphs ?? ({})
+    readonly property bool glyphFixedPalette: Wallpapers.glyphs
+        && !["source", "theme"].includes(String(root.glyphColourOptions.palette ?? "source"))
+    readonly property bool wallpaperAccentWanted: Wallpapers.glyphs || (Plugins.active === "nihil"
+        && (Config.options?.nihil?.look?.accent ?? "white") === "wallpaper")
+    ColorQuantizer {
+        id: accentQuantizer
+        source: root.wallpaperAccentWanted && !root.glyphFixedPalette ? Wallpapers.shownWallpaperUrl : ""
+        depth: 5
+        rescaleSize: 64
+    }
+    readonly property var wallpaperAccentSamples: Array.from(accentQuantizer.colors ?? []).filter(c => c && c.valid !== false)
+    readonly property var glyphPaletteColours: Wallpapers.glyphs
+        ? Glyphs.wallpaperPalette(root.glyphColourOptions, root.wallpaperAccentSamples) : []
+    readonly property color wallpaperAccent: {
+        if (root.glyphFixedPalette && root.glyphPaletteColours.length === 3) return root.glyphPaletteColours[1]
+        const samples = root.wallpaperAccentSamples
+        const transformed = root.glyphPaletteColours.length === samples.length ? root.glyphPaletteColours : samples
+        return Glyphs.representativeAccent(samples, transformed) ?? root.rawWallpaperDominantColor
+    }
     readonly property QtObject wallpaperBlendedColors: AdaptedMaterialScheme {
         color: ColorUtils.mix(root.wallpaperDominantColor, root.colors.colPrimaryContainer, 0.8) || root.m3colors.m3secondaryContainer
     }
@@ -209,23 +233,28 @@ Singleton {
             || topology === root.blurTopology.islandsUnion
     }
 
-    function blurBackendFor(area: string, topology): string {
+    function blurBackendFor(area: string, topology, preference = ""): string {
         if (!effectsEnabled)
             return "off"
         const performance = Config.options?.performance ?? ({})
         const override = performance.blurAreas?.[area] ?? "inherit"
-        // Only the wallpaper can be bent: Liquid refracts it, unless its recipe or the area asks for the compositor's blur.
-        const liquid = root.liquidEverywhere && area !== "islands"
-        if (liquid && override === "inherit" && performance.blurBackend !== "off")
-            return !LiquidStyle.refracts && compositorBlurActive && root.blurTopologyExact(topology) ? "compositor" : "wallpaper"
-        const requested = override !== "inherit" ? override : (performance.blurBackend ?? "auto")
         const topologyExact = root.blurTopologyExact(topology)
         const nativeAvailable = compositorBlurActive && topologyExact
             && (!CompositorService.isUmbriel || root._umbrielRuleAreas.includes(area))
+        const requested = override !== "inherit" ? override : (performance.blurBackend ?? "auto")
+        // An explicit backend always wins. Auto follows the Liquid recipe, including the compositor's
+        // per-area eligibility; it never silently replaces an explicitly requested compositor with a lens.
+        const liquid = root.liquidEverywhere && area !== "islands"
+        if (liquid && requested === "auto" && !preference)
+            return !LiquidStyle.refracts && nativeAvailable ? "compositor" : "wallpaper"
         if (requested === "off" || requested === "wallpaper")
             return requested
         if (requested === "compositor")
             return nativeAvailable ? "compositor" : "wallpaper"
+        if (preference === "compositor")
+            return nativeAvailable ? "compositor" : "wallpaper"
+        if (preference === "wallpaper")
+            return (CompositorService?.isRin ?? false) && nativeAvailable ? "compositor" : "wallpaper"
         // Families can opt into native glass on their ordinary surfaces. Other
         // styles retain their own wallpaper material in Auto.
         const materialGlass = root.familyNativeGlass

@@ -449,6 +449,26 @@ Singleton {
         ? root.stillUrlFor(root.internalPreviewPath) : root.effectiveWallpaperUrl
     // The wallpaper is drawn as glyphs: the shell draws the picture itself, since the effect reads it.
     readonly property bool glyphs: Config.options?.background?.effects?.glyphs?.enable ?? false
+    // One visible wallpaper publishes its phase and scene geometry per output. Render targets stay in their own windows.
+    property var glyphPhases: ({})
+    function publishGlyphPhase(output: string, owner: Item, path: string, subject: string, clock: real,
+            grow: real, moving: bool, scene: rect, frameChanged: bool): void {
+        if (!output || !owner) return
+        const previous = root.glyphPhases[output]
+        if (!frameChanged && previous && previous.owner === owner && previous.path === path && previous.subject === subject
+            && previous.moving === moving && previous.clock === clock && previous.grow === grow
+            && previous.scene.x === scene.x && previous.scene.y === scene.y
+            && previous.scene.width === scene.width && previous.scene.height === scene.height) return
+        const next = Object.assign({}, root.glyphPhases)
+        next[output] = { owner: owner, path: path, subject: subject, clock: clock, grow: grow, moving: moving, scene: scene }
+        root.glyphPhases = next
+    }
+    function clearGlyphPhase(output: string, owner: Item): void {
+        if (root.glyphPhases[output]?.owner !== owner) return
+        const next = Object.assign({}, root.glyphPhases)
+        delete next[output]
+        root.glyphPhases = next
+    }
 
     // An image-safe URL for a wallpaper: the file itself, or a video's cached still frame.
     // Empty until that frame exists, so Image consumers never request a missing file.
@@ -1086,14 +1106,15 @@ Singleton {
     // ("show only the backdrop", ii and iRiS), the active family's own when it keeps one (an output's own picture
     // still wins, as on its desktop), the main wallpaper otherwise. Glass, Lume and the rest screens read this one,
     // or they show a wallpaper nobody sees.
-    readonly property bool desktopShowsBackdrop: !root.activeOwnBackground && root.useBackdropWallpaper
+    readonly property bool desktopShowsBackdrop: root.useBackdropWallpaper
+    readonly property var desktopBackdropOptions: (root.activeOwnBackground ?? Config.options?.background)?.backdrop ?? ({})
     readonly property real desktopDim: root.desktopShowsBackdrop
-        ? Math.max(0, Math.min(1, Number(Config.options?.background?.backdrop?.dim ?? 0) / 100)) : 0
-    readonly property real desktopSaturation: root.desktopShowsBackdrop ? Number(Config.options?.background?.backdrop?.saturation ?? 0) : 0
-    readonly property real desktopContrast: root.desktopShowsBackdrop ? Number(Config.options?.background?.backdrop?.contrast ?? 0) : 0
+        ? Math.max(0, Math.min(1, Number(root.desktopBackdropOptions.dim ?? 0) / 100)) : 0
+    readonly property real desktopSaturation: root.desktopShowsBackdrop ? Number(root.desktopBackdropOptions.saturation ?? 0) : 0
+    readonly property real desktopContrast: root.desktopShowsBackdrop ? Number(root.desktopBackdropOptions.contrast ?? 0) : 0
     function desktopWallpaperPath(monitorName = ""): string {
         if (root.desktopShowsBackdrop)
-            return currentWallpaperPathForTarget("backdrop", monitorName)
+            return currentWallpaperPathForTarget(root.activeOwnBackground ? Plugins.active + "-backdrop" : "backdrop", monitorName)
         const own = root.activeOwnBackground
         const outputOwn = WallpaperListener.multiMonitorEnabled && monitorName
             ? (WallpaperListener.effectivePerMonitor[monitorName]?.path ?? "") : ""

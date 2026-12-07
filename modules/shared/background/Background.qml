@@ -787,7 +787,16 @@ Scope {
             && (bgRoot._menuOpen || !bgRoot._keyboardReleased)
             && (GlobalStates.widgetEditMode
                 || bgRoot._widgetEnabled("notes", false)
-                || bgRoot._widgetEnabled("todo", false))
+                || bgRoot._widgetEnabled("todo", false)
+                || bgRoot._customKeyboardFocus)
+        readonly property bool _customKeyboardFocus: {
+            void Config.revision
+            return CustomWidgets.ready && CustomWidgets.widgets.some(widget => {
+                const key = "custom." + widget.id
+                return widget.keyboardFocus === true && bgRoot._widgetEnabled(key,
+                    Config.getNestedValue("background.widgets." + key + ".enable", false))
+            })
+        }
 
         // Multi-monitor wallpaper support
         // IMPORTANT: Only use WallpaperListener when multi-monitor is enabled.
@@ -1666,7 +1675,8 @@ Scope {
                         && !wallpaperContainer.showInternalStaticWallpaper
                         && !wallpaper.shaderOverlayHeld
                     source: (bgRoot.webWallpaperActive || bgRoot.wallpaperSafetyTriggered || !wallpaperContainer.needsStaticTexture
-                            || Wallpapers.isVideoFile(bgRoot.wallpaperPath))
+                            || Wallpapers.isVideoFile(bgRoot.wallpaperPath)
+                            || (!bgRoot.editStaged && glyphsLoader.active && glyphsLoader.ownSubject))
                         ? "" : bgRoot.wallpaperPath
                     // NEVER use crossfader transitions when awww is active — awww handles all transitions.
                     // When parallax is on, the crossfader fades out to reveal awww's native transition.
@@ -1771,8 +1781,8 @@ Scope {
                     // the source releases the decoder outright instead of only
                     // pausing it; the transition overlay covers the swap.
                     source: {
-                        if (bgRoot.webWallpaperActive || bgRoot.wallpaperSafetyTriggered || bgRoot.backdropActive) return "";
-                        if (!bgRoot._familyOwnsScreen) return "";
+                        if (bgRoot.webWallpaperActive || bgRoot.wallpaperSafetyTriggered || bgRoot.backdropActive || bgRoot.rinLiveVideoLayer) return "";
+                        if (!bgRoot._familyOwnsScreen || (glyphsLoader.active && glyphsLoader.ownSubject)) return "";
                         return bgRoot.wallpaperIsVideo ? bgRoot.wallpaperPathRaw : bgRoot._outgoingVideo;
                     }
                     fillMode: Wallpapers.videoFillFor(bgRoot.fillMode)
@@ -1837,6 +1847,8 @@ Scope {
 
             WallpaperGlyphs {
                 id: glyphsLoader
+                publishPhase: bgRoot._familyOwnsScreen && !bgRoot.backdropActive
+                live: bgRoot._familyOwnsScreen && !bgRoot.backdropActive && bgRoot.visible
                 z: 0.6
                 anchors.fill: wallpaperContainer
                 picture: bgRoot.glyphsActive ? (textureLoader.item ?? wallpaperContainer) : null
