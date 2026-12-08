@@ -2,7 +2,6 @@ pragma Singleton
 pragma ComponentBehavior: Bound
 import qs
 import qs.modules.common
-import qs.modules.common.functions
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -29,7 +28,6 @@ Singleton {
     }
     readonly property real hardMaxValue: 2.00
     readonly property real ceiling: Math.min(root.hardMaxValue, (Config.options?.audio?.protection?.maxAllowed ?? 100) / 100)
-    property string audioTheme: Config.options?.sounds?.theme ?? "freedesktop"
     property real value: sink?.audio?.volume ?? rawSink?.audio?.volume ?? 0
     property bool micBeingAccessed: Pipewire.links.values.filter(link =>
         !link.source.isStream && !link.source.isSink && link.target.isStream
@@ -341,6 +339,7 @@ Singleton {
 
     function incrementVolume() {
         root.lastUserChange = Date.now()
+        root.playEvent("volume")
         // Fire wpctl relative increment first — works even when sink?.audio is not yet tracked.
         if (!wpctlIncrementSinkVolume.running)
             wpctlIncrementSinkVolume.running = true
@@ -348,6 +347,7 @@ Singleton {
 
     function decrementVolume() {
         root.lastUserChange = Date.now()
+        root.playEvent("volume")
         // Fire wpctl relative decrement first — works even when sink?.audio is not yet tracked.
         if (!wpctlDecrementSinkVolume.running)
             wpctlDecrementSinkVolume.running = true
@@ -433,59 +433,153 @@ Singleton {
         }
     }
 
-    // Event catalog: eventId → freedesktop sound name used when the user
-    // hasn't overridden it via sounds.events.<id> in config
-    readonly property var soundEvents: ({
-        notification: "message-new-instant",
-        notificationCritical: "dialog-warning",
-        batteryLow: "dialog-warning",
-        batteryCritical: "suspend-error",
-        batteryFull: "complete",
-        powerPlug: "power-plug",
-        powerUnplug: "power-unplug",
-        pomodoroDone: "alarm-clock-elapsed",
-        timerDone: "alarm-clock-elapsed",
-        calendarEvent: "complete"
-    })
+    // Session sounds (sounds.session) greet the desktop; interface sounds (sounds.ui) answer what you do, at their own
+    // volume, and keep quiet while a game holds the screen. The rest are alerts, which their callers gate.
+    readonly property var sessionEvents: ["boot", "login", "lock"]
+    readonly property var uiEvents: ["open", "close", "navigate", "select", "toggleOn", "toggleOff", "volume", "screenshot", "error", "deviceAdded", "deviceRemoved"]
 
-    // Sound names available in the current theme (feeds settings pickers)
-    property var themeSounds: []
-    onAudioThemeChanged: themeSoundsProc.running = true
+    readonly property var builtinPacks: ["aurora", "tactile", "lounge", "orbit", "crystal", "arcade"]
+    property var userPacks: []
+    readonly property string familyPack: ({ ii: "aurora", iris: "crystal", waffle: "lounge", nihil: "tactile" })[Config.options?.panelFamily ?? "ii"] ?? "aurora"
+    readonly property string selectedPack: Config.options?.sounds?.pack ?? "auto"
+    readonly property string soundPack: root.selectedPack === "auto" ? root.familyPack : root.selectedPack
+    readonly property var packs: root.builtinPacks.concat(root.userPacks)
+    readonly property var packChoices: ["auto"].concat(root.packs.includes(root.selectedPack) || root.selectedPack === "auto" ? [] : [root.selectedPack], root.packs)
+    function packLabel(pack: string): string {
+        if (pack === "auto") return Translation.tr("Automatic") + " · " + root.packLabel(root.familyPack)
+        return root.builtinPacks.includes(pack) ? pack.charAt(0).toUpperCase() + pack.slice(1) : pack
+    }
+    function packSource(pack: string): string {
+        return ({ aurora: "Android / Material", tactile: "Kenney / Oculus", lounge: "KDE Ocean", orbit: "Oculus / Android", crystal: "Oculus / Kenney", arcade: "Kenney" })[pack] ?? ""
+    }
+    readonly property string packInUseLabel: Translation.tr("Sound pack (%1)").arg(root.packLabel(root.soundPack))
+    function choosePack(pack: string): void {
+        Config.setNestedValue("sounds.pack", pack)
+        root.previewEvent("notification", pack)
+    }
+    readonly property var eventRows: [
+            { key: "notification", label: "Notification" },
+            { key: "notificationCritical", label: "Critical notification" },
+            { key: "batteryLow", label: "Battery low" },
+            { key: "batteryCritical", label: "Battery critical" },
+            { key: "batteryFull", label: "Battery full" },
+            { key: "powerPlug", label: "Power plugged in" },
+            { key: "powerUnplug", label: "Power unplugged" },
+            { key: "pomodoroDone", label: "Pomodoro ends" },
+            { key: "timerDone", label: "Timer ends" },
+        { key: "calendarEvent", label: "Calendar event" },
+            { key: "boot", label: "Desktop starts" },
+            { key: "login", label: "Screen unlocks" },
+            { key: "lock", label: "Screen locks" },
+            { key: "open", label: "Panel opens" },
+            { key: "close", label: "Panel closes" },
+            { key: "navigate", label: "Selection moves" },
+            { key: "select", label: "Item chosen" },
+            { key: "toggleOn", label: "Toggle turns on" },
+            { key: "toggleOff", label: "Toggle turns off" },
+            { key: "volume", label: "Volume changes" },
+            { key: "screenshot", label: "Screenshot taken" },
+            { key: "error", label: "Error" },
+            { key: "deviceAdded", label: "Device connected" },
+            { key: "deviceRemoved", label: "Device removed" }
+        ]
+    function eventPackChoices(eventId: string): var {
+        const current = String(Config.options?.sounds?.events?.[eventId] ?? "")
+        const choices = [{ value: "", label: root.packInUseLabel }]
+        if (current && !root.packs.includes(current))
+            choices.push({ value: current, label: current.split("/").pop() })
+        return choices.concat(root.packs.map(pack => ({ value: pack, label: root.packLabel(pack) })))
+    }
+    function chooseEventPack(eventId: string, pack: string): void {
+        Config.setNestedValue("sounds.events." + eventId, pack)
+        root.previewEvent(eventId, "")
+    }
+    function packDir(pack: string): string {
+        const id = pack === "auto" ? root.familyPack : pack
+        return root.builtinPacks.includes(id) ? Quickshell.shellPath("assets/sounds/" + id) : Directories.soundPacksPath + "/" + id
+    }
+    function refreshPacks(): void {
+        userPacksProc.running = false
+        userPacksProc.running = true
+    }
     Process {
-        id: themeSoundsProc
-        command: ["/bin/sh", "-c", `ls '/usr/share/sounds/${StringUtils.shellSingleQuoteEscape(root.audioTheme)}/stereo/' 2>/dev/null | sed 's/\\.[^.]*$//' | sort -u`]
+        id: userPacksProc
+        command: ["/bin/sh", "-c", 'for d in "$1"/*/; do [ -d "$d" ] && basename "$d"; done 2>/dev/null', "sh", Directories.soundPacksPath]
         stdout: StdioCollector {
-            onStreamFinished: root.themeSounds = text.trim().length > 0 ? text.trim().split("\n") : []
+            onStreamFinished: root.userPacks = text.split("\n").map(name => name.trim())
+                .filter(name => name.length > 0 && !root.builtinPacks.includes(name) && name !== "auto")
         }
     }
 
-    // Play a shell event sound honoring the user's per-event override:
-    // "" = theme default; bare name = that sound from the current theme;
-    // absolute path or file:// = play the file directly
-    function playEvent(eventId) {
-        const override = Config.options?.sounds?.events?.[eventId] ?? "";
+    // One sound per event at a time: a held key or a burst of opens would stack copies of the same tick.
+    property var _lastPlayed: ({})
+    function _settled(eventId: string): bool {
+        const now = Date.now()
+        if (now - (root._lastPlayed[eventId] ?? 0) < 70) return false
+        root._lastPlayed[eventId] = now
+        return true
+    }
+
+    // Play a shell event sound: the person's choice for it first ("" = the pack in use, a pack's name = that pack's
+    // sound, an absolute path or file:// = that file), then the pack's own file.
+    function playEvent(eventId: string): void {
+        const sounds = Config.options?.sounds ?? ({})
+        const ui = root.uiEvents.includes(eventId)
+        if (ui && (!(sounds.ui ?? false) || GameMode.active)) return
+        if (root.sessionEvents.includes(eventId) && !(sounds.session ?? true)) return
+        if (!root._settled(eventId)) return
+        root._play(eventId, root.soundPack, ui ? (sounds.uiVolume ?? 0.6) : (sounds.volume ?? 0.5), true)
+    }
+
+    // Hear an event in a pack whatever is switched on: settings previews, and callers with a switch of their own.
+    function previewEvent(eventId: string, pack: string): void {
+        const sounds = Config.options?.sounds ?? ({})
+        root._play(eventId, pack === "auto" ? root.familyPack : pack || root.soundPack,
+            root.uiEvents.includes(eventId) ? (sounds.uiVolume ?? 0.6) : (sounds.volume ?? 0.5), pack === "" || pack === undefined)
+    }
+
+    function _play(eventId: string, pack: string, volume: real, honorOverride: bool): void {
+        const override = honorOverride ? String(Config.options?.sounds?.events?.[eventId] ?? "") : ""
         if (override.startsWith("/") || override.startsWith("file://")) {
-            const volume = Config.options?.sounds?.volume ?? 0.5;
-            const path = override.startsWith("file://") ? override.slice(7) : override;
-            Quickshell.execDetached(["pw-play", "--volume", volume.toString(), path]);
-            return;
+            Quickshell.execDetached(["pw-play", "--volume", String(volume), override.startsWith("file://") ? override.slice(7) : override])
+            return
         }
-        playSystemSound(override.length > 0 ? override : (root.soundEvents[eventId] ?? "bell"));
+        Quickshell.execDetached(["/bin/sh", "-c",
+            'for d in "$1" "$4" "$5" "$6"; do for f in "$d/$2.oga" "$d/$2.ogg" "$d/$2.wav" "$d/$2.flac" "$d/$2.mp3"; do '
+            + '[ -f "$f" ] && exec pw-play --volume "$3" "$f"; done; done',
+            "sh", root.packDir(override.length > 0 ? override : pack), eventId, String(volume), root.packDir(pack), root.packDir(root.familyPack), root.packDir(root.builtinPacks[0])])
     }
 
-    function playSystemSound(soundName) {
-        const volume = Config.options?.sounds?.volume ?? 0.5;
-        const base = `/usr/share/sounds/${root.audioTheme}/stereo/${soundName}`;
-        const q = s => `'${s.replace(/'/g, `'\\''`)}'`;
-        // pw-play volume range: 0.0 to 1.0. Try .oga then .ogg — firing
-        // both blindly double-played on themes shipping both extensions.
-        Quickshell.execDetached(["/bin/sh", "-c",
-            `pw-play --volume ${volume} ${q(base + ".oga")} 2>/dev/null || pw-play --volume ${volume} ${q(base + ".ogg")}`]);
+    // Panels opening and closing, whichever family draws them.
+    readonly property var _panelFlags: ["sidebarLeftOpen", "sidebarRightOpen", "overviewOpen", "searchOpen", "sessionOpen",
+        "settingsOverlayOpen", "controlPanelOpen", "dashboardOpen", "clipboardOpen", "wallpaperSelectorOpen", "cheatsheetOpen",
+        "mediaControlsOpen", "familyQuickSettingsOpen", "familyNotificationsOpen"]
+    readonly property int openPanels: root._panelFlags.filter(flag => GlobalStates[flag] === true).length
+    property int _openPanelsBefore: 0
+    onOpenPanelsChanged: {
+        const before = root._openPanelsBefore
+        root._openPanelsBefore = root.openPanels
+        if (!GlobalStates.shellEntryReady) return
+        // Choosing a result closes its panel: the choice already spoke for both.
+        if (root.openPanels < before && Date.now() - (root._lastPlayed["select"] ?? 0) < 400) return
+        root.playEvent(root.openPanels > before ? "open" : "close")
+    }
+
+    Connections {
+        target: GlobalStates
+        function onSettingsOverlayOpenChanged(): void {
+            if (GlobalStates.settingsOverlayOpen) root.refreshPacks()
+        }
+        function onScreenLockedChanged(): void {
+            if (!GlobalStates.shellEntryReady) return
+            root.playEvent(GlobalStates.screenLocked ? "lock" : "login")
+        }
     }
 
     Component.onCompleted: {
         _refreshMicState();
-        themeSoundsProc.running = true;
+        userPacksProc.running = true;
+        root._openPanelsBefore = root.openPanels;
     }
 
     // IPC handlers for external control (keybinds, etc.)
@@ -508,10 +602,16 @@ Singleton {
             root.toggleMute();
         }
 
-        /// Play a shell event sound (e.g. `notification`, `batteryLow`, `timerDone`), honoring the user's per-event
-        /// override
+        /// Play a shell event sound (e.g. `notification`, `batteryLow`, `boot`, `open`) from the sound pack in use,
+        /// honoring the user's per-event override and the session and interface switches
         function playEvent(event: string): void {
             root.playEvent(event);
+        }
+
+        /// Hear an event in a sound pack (`aurora`, `tactile`, `lounge`, `orbit`, `crystal`, `arcade` or one of yours),
+        /// whatever is switched on
+        function previewEvent(event: string, pack: string): void {
+            root.previewEvent(event, pack);
         }
 
         /// Toggle microphone mute
