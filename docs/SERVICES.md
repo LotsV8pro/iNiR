@@ -59,7 +59,7 @@ IpcHandler {
 | `MprisController` | MPRIS players, grace period between tracks | `mpris` |
 | `YtMusic` | YouTube Music through mpv and yt-dlp | `ytmusic` |
 | `InnerTube`, `MpvIpc`, `CavaService` (deferred) | Browsing via `inir-accel innertube`; mpv JSON socket; shared cava | |
-| `Network` | NetworkManager through `nmcli` | `network` |
+| `Network` | Native NetworkManager link state, saved Wi-Fi profiles by UUID and `nmcli` fallback | `network` |
 | `Vpn` | OpenVPN, WireGuard, IPsec and Tailscale | `vpn` |
 | `BluetoothStatus` | Adapter and devices through `Quickshell.Bluetooth` | `bluetooth` |
 | `DeviceEvents` | Devices plugged in, connected or lost, one event at a time | `connections` |
@@ -121,14 +121,14 @@ IpcHandler {
 | `EasyEffects` (deferred) | Audio effects toggle, native or Flatpak | |
 | `PolkitService` | PolicyKit agent | |
 | `SessionWarnings` (deferred) | Warns about running package managers before logout | |
-| `FirstRunExperience` | First-run check; applies a bundled wallpaper, runs `inir welcome` | |
+| `FirstRunExperience` | Preserves the installed wallpaper, supplies a fallback for blank profiles and opens `inir welcome` after the greeting. Welcome records completion or dismissal after saving. | |
 | `MascotMood` | Mood for the mascot | `mascotMood` |
 
 ## Applications and content
 
 | Service | Purpose | IPC |
 |---|---|---|
-| `AppLauncher`, `AppSearch` | Default apps; desktop entry search | |
+| `AppLauncher`, `AppSearch` | Default apps and desktop entry search across translated names, commands, IDs and keywords | |
 | `AppCatalog` | Curated catalogue with multi-distro installs | `appCatalog` |
 | `Hub` | Community hub, installs through `inir hub` (inir-cli) | `hub` |
 | `LauncherSearch` (deferred) | Overview search with prefix routing | |

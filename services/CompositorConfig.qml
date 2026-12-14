@@ -19,13 +19,18 @@ import "UmbrielToml.js" as Toml
 Singleton {
     id: root
 
-    readonly property string accelRun: Quickshell.shellPath("scripts/lib/accel-run")
+    readonly property string accelRun: Directories.accelPath
     readonly property bool niri: CompositorService.niriNative
     readonly property bool umbriel: CompositorService.isUmbriel
     readonly property bool rin: CompositorService.isRin
     readonly property bool hyprland: CompositorService.isHyprland
-    readonly property bool available: root.niri || root.umbriel || root.rin || root.hyprland
-    readonly property string compositorName: root.niri ? "Niri" : root.umbriel ? "Umbriel" : root.rin ? "Rin" : root.hyprland ? "Hyprland" : ""
+    readonly property bool jayActive: CompositorService.isJay
+    readonly property bool available: root.niri || root.umbriel || root.rin || root.hyprland || root.jayActive
+    readonly property string compositorName: root.niri ? "Niri" : root.umbriel ? "Umbriel" : root.rin ? "Rin" : root.hyprland ? "Hyprland" : root.jayActive ? "Jay" : ""
+    readonly property string jayCompatibility: Translation.tr("Jay uses native tiling and separators, not true window gaps or rounded corners. Compositor blur is unavailable; iNiR's own glass and solid materials still work.")
+    function openJayControlCenter(): void {
+        if (root.jayActive) Quickshell.execDetached(["jay", "control-center"])
+    }
     // The arrangements the compositor in use offers, in the shell's words.
     readonly property var layoutModes: root.rin ? ["scrolling", "dwindle", "stacking"] : root.hyprland ? ["dwindle", "master", "scrolling", "monocle"] : ["scrolling", "dwindle", "master", "stacking"]
     // A fullscreen window stays above the Top layer at rest on both; in the overview both draw Top above it (Niri
@@ -268,19 +273,12 @@ Singleton {
             .concat([{ path: root.rinBindsOwn, text: text }]).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
         root.revision++
         if (rinBindsWriter.running) { rinBindsWriter.again = true; return }
-        rinBindsWriter.command = ["sh", "-c", root.rinBindsScript, "sh", root.rinBindsDir, text,
+        rinBindsWriter.command = [Directories.inir, "__compositor-settings", "rin-binds-write", root.rinBindsDir, text,
             Quickshell.shellPath("defaults/rin/binds.d/70-inir.toml")]
         rinBindsWriter.running = true
     }
     // Once binds.d holds a file, Rin takes the folder as the whole keymap: iNiR's keys go in first, as a login under Rin
     // puts them. Each file is written beside its place and renamed, so Rin never reads half of one.
-    readonly property string rinBindsScript: [
-        'd="$1"; mkdir -p "$d" || exit 1',
-        'if [ -z "$(find "$d" -maxdepth 1 -name "*.toml" ! -name 95-settings.toml -print -quit)" ] && [ -f "$3" ]; then',
-        '  install -m 644 "$3" "$d/.70-inir.part" && mv -f "$d/.70-inir.part" "$d/70-inir.toml" || exit 1',
-        'fi',
-        'printf %s "$2" > "$d/.95-settings.part" && mv -f "$d/.95-settings.part" "$d/95-settings.toml"'
-    ].join("\n")
     // Every line of a read answers one domain, in the order asked; a domain that failed leaves what was known.
     function takeRin(text: string, into: var): var {
         const next = Object.assign({}, into)
@@ -341,7 +339,8 @@ Singleton {
         "input:cursor.xcursor-theme": "input.cursor.theme",
         "input:cursor.xcursor-size": "input.cursor.size",
         "input:cursor.hide-when-typing": "input.cursor.hide_when_typing",
-        "input:focus-follows-mouse": "input.focus.follows_mouse",
+        "input:focus-follows-mouse": { toml: "input.focus.follows_mouse",
+            read: value => value === "sloppy" || value === "always", write: on => on ? "sloppy" : "off" },
         "input:warp-mouse-to-focus": "input.cursor.follows_focus",
 
         "layout:mode": { toml: "layout.mode", only: true },
@@ -459,6 +458,7 @@ Singleton {
     property bool settingsAsked: false
     function ask(): void {
         root.asked = true
+        if (root.jayActive) { root.jay.load(); return }
         if (root.umbriel && !root.umbrielRead) root.readUmbriel()
         if (root.rin && !root.rinBindsRead) root.readRinBinds()
         if (root.hyprland && !root.hypr.read) root.hypr.load()
@@ -466,6 +466,7 @@ Singleton {
     onUmbrielChanged: if (root.asked) root.ask()
     onHyprlandChanged: if (root.asked) root.ask()
     onRinChanged: if (root.asked) root.ask()
+    onJayActiveChanged: if (root.asked && root.jayActive) root.ensure()
 
     function entryOf(section: string, key: string): var {
         const entry = root.umbrielKeys[section + ":" + key]
@@ -474,6 +475,8 @@ Singleton {
     // Can the compositor in use do this? A row asks before it is shown.
     function has(section: string, key: string): bool {
         if (!root.available) return false
+        if (section === "jay") { root.revision; return root.jayActive && root.jay.has(key) }
+        if (root.jayActive) return section === "display" && root.displayHas(key, false)
         if (section === "display") return root.displayHas(key, false)
         if (root.hyprland) {
             root.revision
@@ -498,6 +501,7 @@ Singleton {
         root.asked = true
         root.settingsAsked = true
         if (!root.available) return
+        if (root.jayActive) { root.jay.load(); root.jay.readOutputs(); return }
         if (!devices.running) devices.running = true
         if (!cursorReader.running) cursorReader.running = true
         if (root.rin) { root.readRin(); root.readRinBinds(); root.reload(["outputs"]); return }
@@ -529,6 +533,11 @@ Singleton {
         onTriggered: root.reload(Object.keys(root.stale).filter(part => root.stale[part] && !(writer.running && writer.section === part) && root.queue.every(item => item.section !== part)))
     }
     function reload(parts: var): void {
+        if (root.jayActive) {
+            if (parts.includes("outputs")) root.jay.readOutputs()
+            if (parts.some(part => part !== "outputs")) root.jay.load()
+            return
+        }
         for (const part of parts) {
             if (root.rin) {
                 if (part === "outputs" && !rinOutputsReader.running) rinOutputsReader.running = true
@@ -565,6 +574,7 @@ Singleton {
     }
     function value(spec: var): var {
         root.revision
+        if (spec.comp === "jay") return root.jay.value(spec)
         if (spec.comp === "display") return root.displayValue(spec.key)
         const id = spec.comp + ":" + spec.key
         if (id in root.local) return root.local[id]
@@ -585,6 +595,7 @@ Singleton {
     // Umbriel the files below Settings' own and Umbriel's defaults, under Niri iNiR's own files as shipped.
     function factory(spec: var): var {
         root.revision
+        if (spec.comp === "jay") return root.jay.factory(spec)
         if (spec.comp === "display") return undefined
         if (root.hyprland) return root.hypr.factory(spec)
         if (root.rin) {
@@ -622,6 +633,11 @@ Singleton {
         return entry.dash && typeof found === "string" ? found.replace(/_/g, "-") : found
     }
     function set(spec: var, next: var): void {
+        if (spec.comp === "jay" && !root.jayActive) return
+        if (root.jayActive && spec.comp !== "display") {
+            if (spec.comp === "jay") root.jay.set(spec, next)
+            return
+        }
         if (spec.comp === "display") { root.applyDisplay(spec.key, next); return }
         const local = Object.assign({}, root.local)
         local[spec.comp + ":" + spec.key] = next
@@ -823,7 +839,7 @@ Singleton {
     Process {
         id: effectFinder
         // Next to the binary first (a Nix store, /usr/local), then the data dirs; the first that has them wins.
-        command: ["sh", "-c", 'b=$(command -v umbriel) || exit 0; for d in "$(dirname "$(readlink -f "$b")")/../share" $(printf %s "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | tr : " "); do e="$d/umbriel/effects"; [ -d "$e" ] || continue; for f in "$e"/*/*/effect.toml; do [ -f "$f" ] && readlink -f "$f"; done; exit 0; done']
+        command: [Directories.inir, "__compositor-settings", "umbriel-effects"]
         stdout: StdioCollector {
             onStreamFinished: {
                 root.bundledEffects = text.split("\n").filter(line => line.endsWith("/effect.toml")).map(file => {
@@ -857,7 +873,7 @@ Singleton {
         fileReader.running = true
     }
     function catCommand(list: var): var {
-        return ["sh", "-c", 'for f in "$@"; do printf "\\n#@@inir-file %s\\n" "$f"; cat -- "$f" 2>/dev/null; done', "sh"].concat(list)
+        return [Directories.inir, "__compositor-settings", "files"].concat(list)
     }
     function takeFiles(text: string): void {
         if (ownSettle.running) { root.rereadFiles = true; return }
@@ -950,27 +966,18 @@ Singleton {
         root.revision++
         ownSettle.restart()
     }
-    readonly property string linkScript: [
-        'f="$1"; mkdir -p "$(dirname "$f")/config.d"; [ -f "$f" ] || : > "$f"',
-        // Only a listed file counts: the header's comments name both files too.
-        `grep -qE '^[^#]*"([^"]*/)?config.d/95-settings.toml"' "$f" && exit 0`,
-        `if grep -qE '^[^#]*"config.d/90-user-extra.toml"' "$f"; then`,
-        "  sed -i 's|^\\( *\\)\"config.d/90-user-extra.toml\",\\{0,1\\}|\\1\"config.d/90-user-extra.toml\",\\n\\1\"config.d/95-settings.toml\",|' \"$f\"",
-        'elif ! grep -q "^\\[include" "$f"; then',
-        '  printf "\\n# What iNiR Settings changes\\n[include.optional]\\nfiles = [\\"config.d/95-settings.toml\\"]\\n" >> "$f"',
-        'else exit 3; fi'
-    ].join("\n")
     // Adds Settings' file to the person's config.toml, the one line it needs. Asked for by a click, never done alone.
     function link(): void {
         if (root.hyprland) { root.hypr.link(); return }
         if (root.linked || !root.umbriel) return
-        linker.command = ["sh", "-c", root.linkScript, "sh", root.umbrielMain]
+        linker.command = [Directories.inir, "__compositor-settings", "umbriel-link", root.umbrielMain]
         linker.running = true
     }
     FileView { id: ownFile; path: root.umbrielOwn; printErrors: false; watchChanges: false }
     // Each app's own rule (where and how its windows open): CompositorRules.qml.
     readonly property CompositorRules appRules: CompositorRules { config: root }
     readonly property CompositorHyprland hypr: CompositorHyprland { config: root }
+    readonly property CompositorJay jay: CompositorJay { config: root }
     Process {
         id: linker
         onExited: (code) => {
@@ -1120,6 +1127,15 @@ Singleton {
         if (!out || out.enabled === false) return []
         const facts = []
         const add = (key, label, value, more) => facts.push(Object.assign({ key: key, label: label, value: value, state: "", status: "", note: "" }, more ?? {}))
+        if (root.jayActive) {
+            add("resolution", Translation.tr("Resolution"), String(out.current_resolution).replace("x", " × "))
+            add("rate", Translation.tr("Refresh rate"), root.rateLabel(out.current_rate))
+            add("scale", Translation.tr("Scale"), `${Math.round(out.scale * 100)} %`)
+            add("vrr", Translation.tr("Variable refresh"), out.vrr_supported ? (out.vrr_enabled ? Translation.tr("On now") : Translation.tr("Off")) : Translation.tr("Not offered"))
+            if (out.flip_margin_ms > 0) add("flip-margin", Translation.tr("Current flip margin"), `${Number(out.flip_margin_ms).toFixed(2)} ms`)
+            if (out.renderer) add("renderer", Translation.tr("Active graphics API"), out.renderer)
+            return facts
+        }
         const sizes = out.resolutions ?? []
         const best = sizes.find(entry => entry.preferred) ?? sizes.slice().sort((a, b) => b.width * b.height - a.width * a.height)[0]
         if (best) {
@@ -1144,7 +1160,7 @@ Singleton {
     }
     Process {
         id: umbrielState
-        command: ["sh", "-c", 'umbriel outputs --json; printf "\\n@@\\n"; umbriel color --json; printf "\\n@@\\n"; umbriel tearing --json; printf "\\n@@\\n"; umbriel effects --json']
+        command: [Directories.inir, "__compositor-settings", "umbriel-state"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -1318,6 +1334,7 @@ Singleton {
         root.revision
         const out = root.output
         if (!out) return false
+        if (root.jayActive) return key === "screen" || (out.enabled !== false && (key === "brightness" ? root.brightnessOf(out) !== null : ["resolution", "rate"].includes(key) ? out.resolutions.length > 0 : ["scale", "transform"].includes(key)))
         // Two screens or more are drawn on their desk, the ones turned off waiting under it.
         if (key === "arrange") return root.outputs.length > 1
         // A screen turned off has only its switch.
@@ -1449,6 +1466,11 @@ Singleton {
     }
     function applyDisplay(key: string, next: var): void {
         if (key === "screen") { root.selectedOutput = String(next); root.revision++; return }
+        if (key === "brightness" && root.jayActive) {
+            if (root.displayHas(key, false)) root.brightnessOf(root.output)?.setBrightness(Number(next))
+            return
+        }
+        if (root.jayActive && !root.displayHas(key, false)) return
         if (key === "place") { root.place(String(next)); return }
         const out = root.output
         if (key === "brightness") { root.brightnessOf(out)?.setBrightness(Number(next)); return }
@@ -1469,6 +1491,7 @@ Singleton {
             previous = root.modeOf(out)
         } else previous = String(root.displayValue(key))
         if (wanted === previous) return
+        if (root.jayActive) { root.jay.geometry(out, setting, wanted, previous); return }
         if (key === "limited-range") {
             if (!root.umbriel || !root.umbrielRead) return
             const marked = root.rangeMarked().filter(name => name !== out.configName).concat(next === true || next === "true" ? [out.configName] : [])
@@ -1575,6 +1598,7 @@ Singleton {
     }
     // Moves the chosen screen to one side of the other, edges aligned, and saves every position at once.
     function place(side: string): void {
+        if (root.jayActive) return
         const out = root.output, other = root.neighbour(out)
         if (!out || !other || side === root.placeOf(out, other)) return
         const a = root.logicalRect(out), b = root.logicalRect(other)
@@ -1620,6 +1644,7 @@ Singleton {
     }
     // Saves where every screen sits ({ name: { x, y } }, logical pixels). Both compositors apply it by themselves.
     function arrange(layout: var): void {
+        if (root.jayActive) return
         if (Object.keys(layout).length === 0) return
         root.outputs = root.outputs.map(out => layout[out.name] ? Object.assign({}, out, { position: layout[out.name] }) : out)
         root.revision++
@@ -1647,11 +1672,17 @@ Singleton {
         tidyDisplay.path = path
         tidyDisplay.restart()
     }
+    function confirmJayDisplay(change: var): void {
+        root.pending = change
+        root.secondsLeft = root.revertAfter
+        countdown.restart()
+    }
     function keepDisplay(): void {
         const change = root.pending
         if (!change) return
         countdown.stop()
         root.pending = null
+        if (root.jayActive) { root.jay.keepGeometry(change); return }
         if (root.rin || root.hyprland) return
         if (root.umbriel) { root.tidyLater(change.path); return }
         persister.command = [root.accelRun, "niri-config", "persist-output", change.output, `${change.key}=${change.value}`]
@@ -1662,6 +1693,7 @@ Singleton {
         if (!change) return
         countdown.stop()
         root.pending = null
+        if (root.jayActive) { root.jay.runGeometry(change, true); return }
         if (root.rin) { root.setRinDisplay(change.rinKey, change.back); return }
         if (root.hyprland) { root.hypr.restore(change.output, change.before); return }
         if (root.umbriel) {
@@ -1700,7 +1732,7 @@ Singleton {
         required property string section
         property bool shipped: false
         command: [root.accelRun, "niri-config", "get-" + reader.section]
-        environment: reader.shipped ? ({ XDG_CONFIG_HOME: Quickshell.shellPath("defaults") }) : ({})
+        environment: reader.shipped ? ({ XDG_CONFIG_HOME: Quickshell.shellPath("defaults"), INIR_SHELL: Directories.shellRootPath }) : ({ INIR_SHELL: Directories.shellRootPath })
         stdout: StdioCollector {
             onStreamFinished: {
                 if (reader.shipped) {
@@ -1729,6 +1761,7 @@ Singleton {
     Reader { id: shippedRules; section: "window-rules"; shipped: true }
     Process {
         id: layoutWriter
+        environment: ({ INIR_SHELL: Directories.shellRootPath })
         stdout: StdioCollector {
             onStreamFinished: {
                 try { root.error = JSON.parse(text)?.error ? String(JSON.parse(text).error) : "" } catch (e) {}
@@ -1740,6 +1773,7 @@ Singleton {
     Timer { id: layoutSettle; interval: 600; onTriggered: root.reload(["outputs"]) }
     Process {
         id: outputsReader
+        environment: ({ INIR_SHELL: Directories.shellRootPath })
         command: [root.accelRun, "niri-config", "outputs"]
         stdout: StdioCollector {
             onStreamFinished: if (!root.parse(text, value => root.takeOutputs(Array.isArray(value) ? value : []))) root.stale.outputs = true
@@ -1747,6 +1781,7 @@ Singleton {
     }
     Process {
         id: cursorReader
+        environment: ({ INIR_SHELL: Directories.shellRootPath })
         command: [root.accelRun, "niri-config", "list-cursor-themes"]
         stdout: StdioCollector {
             onStreamFinished: root.parse(text, value => { root.cursorThemes = Array.isArray(value) ? value : [] })
@@ -1754,7 +1789,7 @@ Singleton {
     }
     Process {
         id: devices
-        command: ["sh", "-c", "grep -i '^N: Name=' /proc/bus/input/devices; [ -d /sys/module/nvidia ] && echo nvidia-driver-loaded"]
+        command: [Directories.inir, "__compositor-settings", "input-devices"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const names = text.toLowerCase()
@@ -1768,6 +1803,7 @@ Singleton {
     }
     Process {
         id: writer
+        environment: ({ INIR_SHELL: Directories.shellRootPath })
         property string section: ""
         stdout: StdioCollector {
             onStreamFinished: {
@@ -1785,6 +1821,7 @@ Singleton {
     }
     Process {
         id: applier
+        environment: ({ INIR_SHELL: Directories.shellRootPath })
         onExited: root.reload(["outputs"])
     }
     Process {
@@ -1867,7 +1904,7 @@ Singleton {
     Process {
         id: rinBindsReader
         property bool again: false
-        command: ["sh", "-c", 'for f in "$1"/*.toml; do [ -f "$f" ] && printf "\\n#@@inir-file %s\\n" "$f" && cat -- "$f"; done; :', "sh", root.rinBindsDir]
+        command: [Directories.inir, "__compositor-settings", "rin-binds-read", root.rinBindsDir]
         stdout: StdioCollector { id: rinBindsText }
         onExited: {
             if (!rinBindsReader.again) { root.takeRinBinds(rinBindsText.text); return }
@@ -1888,6 +1925,7 @@ Singleton {
     }
     Process {
         id: persister
+        environment: ({ INIR_SHELL: Directories.shellRootPath })
         onExited: root.reload(["outputs"])
     }
 }

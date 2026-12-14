@@ -271,7 +271,7 @@ PanelWindow {
     Process {
         id: checkRecordingProc
         running: isRecording
-        command: [Directories.recorderPidsScriptPath]
+        command: Directories.recorderPidsCommand
         onExited: (exitCode, exitStatus) => {
             root.preparationDone = !screenshotProc.running
             root.recordingShouldStop = (exitCode === 0);
@@ -281,7 +281,7 @@ PanelWindow {
     onPreparationDoneChanged: {
         if (!preparationDone) return;
         if (root.isRecording && root.recordingShouldStop) {
-            Quickshell.execDetached([Directories.recordScriptPath, "--stop"]);
+            Quickshell.execDetached(Directories.recordCommand.concat(["--stop"]));
             root.dismiss();
             return;
         }
@@ -347,15 +347,15 @@ PanelWindow {
         const cropToStdout = `${cropBase} -`
         const cropInPlace = `${cropBase} '${StringUtils.shellSingleQuoteEscape(root.screenshotPath)}'`
         const cleanup = `rm '${StringUtils.shellSingleQuoteEscape(root.screenshotPath)}'`
-        // wf-recorder takes slurp's geometry: logical units in the global layout, not this
+        // GPU Screen Recorder takes slurp's geometry: logical units in the global layout, not this
         // output's physical pixels (#304: off on a second monitor or at any scale but 1).
         const outputLogical = root.useNiri ? NiriService.outputs?.[root.screen.name]?.logical : null
-        const recordX = Math.round(root.regionX + (outputLogical?.x ?? 0))
-        const recordY = Math.round(root.regionY + (outputLogical?.y ?? 0))
+        const recordX = Math.round(root.regionX + (outputLogical?.x ?? root.screen.x))
+        const recordY = Math.round(root.regionY + (outputLogical?.y ?? root.screen.y))
         const slurpRegion = `${recordX},${recordY} ${Math.round(root.regionWidth)}x${Math.round(root.regionHeight)}`
         const screenshotSaveDir = StringUtils.shellSingleQuoteEscape(Directories.screenshotsPath)
         const annotationCommand = `${(Config.options?.regionSelector?.annotation?.useSatty ?? false) ? "satty" : "swappy"} -f -`;
-        const clipboardCopy = StringUtils.shellSingleQuoteEscape(Quickshell.shellPath("scripts/clipboard-copy.sh"));
+        const clipboardCopy = "'" + StringUtils.shellSingleQuoteEscape(Directories.inir) + "' __clipboard-copy";
         // Words in the notification, the folder by its name: the full path read as a log line in the Island.
         const savedIn = String(Directories.screenshotsPath).replace(/\/+$/, "").split("/").pop()
         const copiedTitle = StringUtils.shellSingleQuoteEscape(Translation.tr("Screenshot copied"))
@@ -365,7 +365,7 @@ PanelWindow {
             // never read a half-written PNG ("Unsupported image format").
             case RegionSelection.SnipAction.Copy:
                 Audio.playEvent("screenshot")
-                snipProc.command = ["bash", "-c", `_dir='${screenshotSaveDir}' && mkdir -p "$_dir" && _ss="$_dir/$(date +'${StringUtils.shellSingleQuoteEscape(root.screenshotNameFormat)}').png" && _part="$_dir/.$(basename "$_ss").part" && ${cropToStdout} | tee "$_part" | '${clipboardCopy}' --type image/png && mv -f "$_part" "$_ss" && printf '%s' "$_ss" | '${clipboardCopy}' --primary && ${cleanup} && notify-send '${copiedTitle}' '${copiedBody}' -a Screenshot -i camera-photo -t 3000`]
+                snipProc.command = ["bash", "-c", `_dir='${screenshotSaveDir}' && mkdir -p "$_dir" && _ss="$_dir/$(date +'${StringUtils.shellSingleQuoteEscape(root.screenshotNameFormat)}').png" && _part="$_dir/.$(basename "$_ss").part" && ${cropToStdout} | tee "$_part" | ${clipboardCopy} --type image/png && mv -f "$_part" "$_ss" && printf '%s' "$_ss" | ${clipboardCopy} --primary && ${cleanup} && notify-send '${copiedTitle}' '${copiedBody}' -a Screenshot -i camera-photo -t 3000`]
                 break;
             case RegionSelection.SnipAction.Edit:
                 if (Config.options?.regionSelector?.annotation?.useNativeEditor ?? true) {
@@ -386,26 +386,26 @@ PanelWindow {
                 break;
             case RegionSelection.SnipAction.CharRecognition: {
                 const ocrLanguage = String(Config.options?.regionSelector?.ocrLanguage ?? "auto");
-                const ocrRunner = StringUtils.shellSingleQuoteEscape(Quickshell.shellPath("scripts/ocr-runner.sh"));
+                const ocrRunner = "'" + StringUtils.shellSingleQuoteEscape(Directories.inir) + "' __ocr";
                 const japaneseLookup = Config.options?.regionSelector?.japaneseLookup?.enabled ?? true;
                 if (japaneseLookup && (ocrLanguage === "jpn" || ocrLanguage === "jpn_vert" || ocrLanguage.startsWith("jpn+"))) {
                     japaneseOcrProc.lookupX = root.regionX;
                     japaneseOcrProc.lookupY = root.regionY;
                     japaneseOcrProc.lookupWidth = root.regionWidth;
                     japaneseOcrProc.lookupHeight = root.regionHeight;
-                    japaneseOcrProc.command = ["bash", "-c", `${cropInPlace} && '${ocrRunner}' '${StringUtils.shellSingleQuoteEscape(root.screenshotPath)}' '${StringUtils.shellSingleQuoteEscape(ocrLanguage)}'; _ocr_status=$?; ${cleanup}; exit $_ocr_status`];
+                    japaneseOcrProc.command = ["bash", "-c", `${cropInPlace} && ${ocrRunner} '${StringUtils.shellSingleQuoteEscape(root.screenshotPath)}' '${StringUtils.shellSingleQuoteEscape(ocrLanguage)}'; _ocr_status=$?; ${cleanup}; exit $_ocr_status`];
                     root.visible = false;
                     japaneseOcrProc.running = true;
                     return;
                 }
-                snipProc.command = ["bash", "-c", `${cropInPlace} && { '${ocrRunner}' '${StringUtils.shellSingleQuoteEscape(root.screenshotPath)}' '${StringUtils.shellSingleQuoteEscape(ocrLanguage)}' | tee >('${clipboardCopy}' --primary) | '${clipboardCopy}'; _ocr_status=\${PIPESTATUS[0]}; ${cleanup}; if (( _ocr_status == 0 )); then notify-send "Text recognized" "OCR text copied to clipboard" -a "OCR" -i edit-find -t 3000; else notify-send "OCR failed" "The selected OCR language is unavailable or recognition failed" -a "OCR" -i dialog-error -t 4000; exit \$_ocr_status; fi; }`];
+                snipProc.command = ["bash", "-c", `${cropInPlace} && { ${ocrRunner} '${StringUtils.shellSingleQuoteEscape(root.screenshotPath)}' '${StringUtils.shellSingleQuoteEscape(ocrLanguage)}' | tee >(${clipboardCopy} --primary) | ${clipboardCopy}; _ocr_status=\${PIPESTATUS[0]}; ${cleanup}; if (( _ocr_status == 0 )); then notify-send "Text recognized" "OCR text copied to clipboard" -a "OCR" -i edit-find -t 3000; else notify-send "OCR failed" "The selected OCR language is unavailable or recognition failed" -a "OCR" -i dialog-error -t 4000; exit \$_ocr_status; fi; }`];
                 break;
             }
             case RegionSelection.SnipAction.Record:
-                snipProc.command = ["bash", "-c", `${Directories.recordScriptPath} --region '${slurpRegion}'`]
+                snipProc.command = Directories.recordCommand.concat(["--region", slurpRegion, "--output", root.screen.name])
                 break;
             case RegionSelection.SnipAction.RecordWithSound:
-                snipProc.command = ["bash", "-c", `${Directories.recordScriptPath} --region '${slurpRegion}' --sound`]
+                snipProc.command = Directories.recordCommand.concat(["--region", slurpRegion, "--output", root.screen.name, "--sound"])
                 break;
             default:
                 root.dismiss();
@@ -454,9 +454,8 @@ PanelWindow {
                 const recognized = (japaneseOcrOut.text ?? "").trim();
                 japaneseOcrProc.recognizedText = recognized;
                 if (recognized.length > 0) {
-                    const clipboardCopy = Quickshell.shellPath("scripts/clipboard-copy.sh");
-                    Quickshell.execDetached([clipboardCopy, recognized]);
-                    Quickshell.execDetached([clipboardCopy, "--primary", recognized]);
+                    Quickshell.execDetached([Directories.inir, "__clipboard-copy", "--", recognized]);
+                    Quickshell.execDetached([Directories.inir, "__clipboard-copy", "--primary", "--", recognized]);
                     JapaneseDictionary.lookupText(recognized, root.screen.name, japaneseOcrProc.lookupX, japaneseOcrProc.lookupY, japaneseOcrProc.lookupWidth, japaneseOcrProc.lookupHeight);
                 }
             }

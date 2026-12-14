@@ -26,7 +26,7 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
     [wl-copy]="wl-clipboard-rs" [wl-paste]="wl-clipboard-rs" [awww]="awww" [awww-daemon]="awww"
     [playerctl]="playerctl" [notify-send]="libnotify" [flock]="util-linux" [wlsunset]="wlsunset"
     [easyeffects]="easyeffects" [cava]="cava" [qalc]="qalculate" [yt-dlp]="yt-dlp" [socat]="socat"
-    [brightnessctl]="brightnessctl" [slurp]="slurp" [wf-recorder]="wf-recorder" [ffmpeg]="ffmpeg"
+    [brightnessctl]="brightnessctl" [slurp]="slurp" [gpu-screen-recorder]="gpu-screen-recorder" [ffmpeg]="ffmpeg"
     [tesseract]="tesseract" [kwriteconfig6]="kf6-kconfig" [ddcutil]="ddcutil"
     [nm-connection-editor]="nm-connection-editor" [xdg-settings]="xdg-utils" [mpv]="mpv" [swaylock]="swaylock"
     [swayidle]="swayidle" [lsp-plugins-lv2]="lsp-plugins-lv2" [plasma-integration]="plasma-integration"
@@ -40,7 +40,7 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
   declare -A cmd_to_recipe=(
     [power-profiles]="power-profiles" [cliphist]="cliphist" [gowall]="gowall" [trans]="translate-shell"
     [missioncenter]="missioncenter" [hyprpicker]="hyprpicker" [swappy]="swappy" [blueman-manager]="blueman"
-    [songrec]="songrec" [umbriel]="umbriel"
+    [songrec]="songrec" [umbriel]="umbriel" [gpu-screen-recorder]="gpu-screen-recorder"
   )
 
   _aeryn_installflags=""
@@ -213,7 +213,6 @@ AERYNOS_TOOLKIT_PKGS=(
 )
 
 AERYNOS_SCREENCAPTURE_PKGS=(
-  wf-recorder
 )
 
 # Screenshots and text recognition: wanted by the toolkit and by screen capture
@@ -259,18 +258,7 @@ ${INSTALL_FONTS:-true} && AERYNOS_REPO_PKGS+=("${AERYNOS_FONT_PKGS[@]}")
 # moss resolves a transaction whole and refuses it for one unknown name: only what the index has, minus what is in
 AERYNOS_INSTALL_PKGS=()
 AERYNOS_UNAVAILABLE_PKGS=()
-declare -A _aeryn_available=() _aeryn_installed=()
-while read -r _aeryn_pkg; do _aeryn_available[$_aeryn_pkg]=1; done < <(moss_list --available)
-while read -r _aeryn_pkg; do _aeryn_installed[$_aeryn_pkg]=1; done < <(moss_list --installed)
-while read -r _aeryn_pkg; do
-  if [[ -n "${_aeryn_installed[$_aeryn_pkg]:-}" ]]; then
-    continue
-  elif [[ ${#_aeryn_available[@]} -eq 0 || -n "${_aeryn_available[$_aeryn_pkg]:-}" ]]; then
-    AERYNOS_INSTALL_PKGS+=("$_aeryn_pkg")
-  else
-    AERYNOS_UNAVAILABLE_PKGS+=("$_aeryn_pkg")
-  fi
-done < <(printf '%s\n' "${AERYNOS_REPO_PKGS[@]}" | awk 'NF' | sort -u)
+inir_native_packages aerynos false AERYNOS_INSTALL_PKGS AERYNOS_UNAVAILABLE_PKGS "${AERYNOS_REPO_PKGS[@]}" || return
 
 installflags=""
 $ask || installflags="-y"
@@ -314,6 +302,7 @@ if ${INSTALL_AUDIO:-true}; then
 fi
 if ${INSTALL_SCREENCAPTURE:-true}; then
   provider_swappy || log_warning "swappy is still missing; screenshots open without the editor"
+  provider_gpu-screen-recorder || log_warning "GPU Screen Recorder unavailable; screen recording stays off"
 fi
 if ${INSTALL_FONTS:-true}; then
   provider_darkly || log_warning "Darkly could not be built; Qt apps keep the Breeze style"

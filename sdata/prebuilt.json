@@ -2,41 +2,41 @@
   "manifest": "https://inir.space/releases/manifest.json",
   "fallback": "https://github.com/snowarch/{repo}/releases/download/v{version}/{file}",
   "cli": {
-    "version": "0.2.22",
+    "version": "0.2.26",
     "sha256": {
-      "amd64": "73f9494ffad7d187755522e038e0bd32c0a316dd22f69ac40217e66ffc2ecfd3",
-      "arm64": "a1cda8ef5e766ba02e684ec6e75ee99a9609f28712c412c31805f8fee56aced4"
+      "amd64": "a462d26f27c04ac026e4bd6cfd17d78c4aa638d23af19400d0ddd4819b333d2b",
+      "arm64": "1bbdd366ba46a36e29ddd59df18abe6c5cb49cb405f3066318be63fe4bbcfbc3"
     }
   },
   "parts": {
     "qs-rs": {
       "repo": "qs-rs",
       "dest": "runtime",
-      "version": "0.1.16",
-      "file": "qs-rs-0.1.16-x86_64.tar.gz",
-      "sha256": "984ed519b31516847d0fb1b3931aa5e0f865e9fc6c284f084c8615754cd16749"
+      "version": "0.1.20",
+      "file": "qs-rs-0.1.20-x86_64.tar.gz",
+      "sha256": "df82bf2e2a9edc58795469631f6fe3a8c6c877c1d75f986131aeeff5924e5ab0"
     },
     "inir-accel": {
       "repo": "inir-accel",
       "dest": "accel",
-      "version": "0.1.6",
-      "file": "inir-accel-0.1.6-x86_64.tar.gz",
-      "sha256": "b3b5d07b0bea4b1fc984e3f2b8a9d86eb6668612154e6f816e811bf83679f370"
+      "version": "0.1.11",
+      "file": "inir-accel-0.1.11-x86_64.tar.gz",
+      "sha256": "079179ac4cdc4dd5ba2cbcd9c1cc7af5b82c10d11ec0914673b7165c76e4b93e"
     },
     "inir-accel-aarch64": {
       "repo": "inir-accel",
       "dest": "accel",
       "arch": "aarch64",
-      "version": "0.1.6",
-      "file": "inir-accel-0.1.6-aarch64.tar.gz",
-      "sha256": "22e5224f295e18a4c75ba3dae83f209693575546f196134d8612aead42a5b143"
+      "version": "0.1.11",
+      "file": "inir-accel-0.1.11-aarch64.tar.gz",
+      "sha256": "4f3408998534d4e822e59fa3dd6ecc46d2ff83d38ab97bfe847e5fc4f4672c91"
     },
     "inir-files": {
       "repo": "inir-files",
       "dest": "files",
-      "version": "0.2.3",
-      "file": "inir-files-0.2.3-x86_64.tar.gz",
-      "sha256": "402f7b0b82f4917468e40b299f91701439e6058c3ac523514703876b1b27228f"
+      "version": "0.2.5",
+      "file": "inir-files-0.2.5-x86_64.tar.gz",
+      "sha256": "04a3f35cfc2e164f337fbc69d30288c6d9e394504496ff8522947f8ffdd50004"
     },
     "qs-rs-webengine": {
       "repo": "qs-rs",
@@ -44,8 +44,8 @@
       "with": "qs-rs",
       "when": "material.sidebar.plugins.enable",
       "title": "Qt WebEngine for the Web Apps tab",
-      "file": "qs-rs-webengine-0.1.16-x86_64.tar.gz",
-      "sha256": "81e5f84b26996bb09759ae40064ba68e23aef757213a42265e466c16810b9d84"
+      "file": "qs-rs-webengine-0.1.20-x86_64.tar.gz",
+      "sha256": "bd1441ad24de088bb36a5a26cfcfdd2031e671c297e7ae34de6e9e549e43cd5d"
     }
   }
 }

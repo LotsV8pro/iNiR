@@ -270,19 +270,6 @@ print_os_group_id_functions=(
   print_alpine_info
 )
 
-# The distro decided quietly and without asking, for a check that branches on it before anything called
-# detect_distro (the update's dependency check). Keeps a group already detected; on an unknown system it leaves
-# OS_GROUP_ID empty and returns 1, never prompting or exiting.
-detect_distro_quietly(){
-  [[ -n "${OS_GROUP_ID:-}" ]] && return 0
-  local fn quiet=true
-  for fn in "${print_os_group_id_functions[@]}"; do
-    $fn
-    [[ -n "$OS_GROUP_ID" ]] && return 0
-  done
-  return 1
-}
-
 ###############################################################################
 # Main detection function
 ###############################################################################
@@ -293,12 +280,11 @@ detect_distro(){
   OS_VERSION=""
   OS_PRETTY_NAME=""
   
-  for fn in "${print_os_group_id_functions[@]}"; do
-    $fn
-    # Stop at first match
-    [[ -n "$OS_GROUP_ID" ]] && break
-  done
-  
+  _inir_native_distro || return $?
+  if ! ${quiet:-false} && [[ -n "$OS_GROUP_ID" ]]; then
+    printf 'Detected: %s (%s)\n' "$OS_PRETTY_NAME" "$OS_GROUP_ID"
+  fi
+
   if [[ -z "$OS_GROUP_ID" ]]; then
     echo -e "${STY_RED}Could not detect distribution.${STY_RST}"
     echo ""
@@ -338,15 +324,11 @@ detect_distro(){
 
 # Check if running on immutable/atomic distro
 is_immutable_distro() {
+  [[ "${OS_IMMUTABLE:-false}" != true ]] || return 0
   case "$OS_SPECIFIC_ID" in
     silverblue|kinoite|microos) return 0 ;;
     *) return 1 ;;
   esac
-}
-
-# Check if distro uses systemd
-uses_systemd() {
-  [[ -d /run/systemd/system ]]
 }
 
 # Get package manager for current distro
@@ -371,25 +353,16 @@ get_package_manager() {
   esac
 }
 
-# Check if AUR is available
-has_aur() {
-  [[ "$OS_GROUP_ID" == "arch" ]]
-}
-
-# Check if COPR is available
-has_copr() {
-  [[ "$OS_GROUP_ID" == "fedora" ]] && ! is_immutable_distro
-}
-
-# Print distro info summary
-print_distro_summary() {
-  echo ""
-  echo -e "${STY_CYAN}System Information:${STY_RST}"
-  echo "  Distribution: ${OS_PRETTY_NAME}"
-  echo "  Family: ${OS_GROUP_ID}"
-  echo "  Package Manager: $(get_package_manager)"
-  [[ -n "$OS_VERSION" ]] && echo "  Version: ${OS_VERSION}"
-  is_immutable_distro && echo "  Type: Immutable/Atomic"
-  uses_systemd && echo "  Init: systemd" || echo "  Init: other"
-  echo ""
+_inir_native_distro() {
+  local result
+  local -a fields
+  if result="$(inir_native_cli dependency-provider distro)"; then :; else return $?; fi
+  mapfile -t fields <<< "$result"
+  [[ ${#fields[@]} == 6 ]] || return 1
+  OS_GROUP_ID="${fields[0]}"
+  [[ "$OS_GROUP_ID" != unknown ]] || OS_GROUP_ID=""
+  OS_SPECIFIC_ID="${fields[1]}"
+  OS_VERSION="${fields[2]}"
+  OS_PRETTY_NAME="${fields[3]}"
+  OS_IMMUTABLE="${fields[5]}"
 }

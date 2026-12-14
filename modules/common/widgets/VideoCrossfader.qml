@@ -5,6 +5,7 @@ import qs.modules.common.functions
 import qs.services
 import QtQuick
 import QtMultimedia
+import "../functions/WallpaperTransitions.js" as TransitionPolicy
 
 /**
  * Two-slot video player that crossfades between sources.
@@ -23,6 +24,7 @@ Item {
     property string source: ""
     // Left for a picture, its last frame stays on top this long, for the picture to arrive underneath, then fades.
     property int linger: 0
+    property bool previewBlend: false
     property bool fastPreview: false
     property bool releaseOnCover: false
     property bool coverReady: false
@@ -42,31 +44,127 @@ Item {
         : Math.ceil(root.height * (root.Window.window?.devicePixelRatio ?? 1))
     // Decoded no faster than this; 0 keeps the copy's own rate.
     property int decodeFps: 0
+    property bool glyphPlayback: false
+    // Only the desktop publishes; secondary surfaces opt into the same
+    // output's timeline. Previews and independent videos keep their players.
+    property string publishOutput: ""
+    property string mirrorOutput: ""
+    readonly property bool relayAvailable: SystemInfo.runtimeHas(["video-frame-relay"])
+    readonly property var frameSinkA: outputA.videoSink
+    readonly property var frameSinkB: outputB.videoSink
+    readonly property real frameOpacityA: outputA.opacity
+    readonly property real frameOpacityB: outputB.opacity
+    property string transitionType: Config.options?.background?.transition?.type ?? "crossfade"
+    property string frameShader: ""
+    readonly property real frameShaderProgress: root._blend
+    readonly property bool shaderCompositing: !root.mirrored && root.frameShader !== "" && root._slotAHasFrame && root._slotBHasFrame
+    function slotOpacity(slot: int): real {
+        if (!(slot === 0 ? root._slotAHasFrame : root._slotBHasFrame)) return 0
+        if (root.shaderCompositing) return 1
+        if (slot === root.activeSlot) return root._blend
+        return cleanupTimer.running && root._blend < 1 ? 1 : 0
+    }
+    readonly property bool canPublish: root.relayAvailable && root.publishOutput.length > 0
+        && !root.mirrorOutput && root.visible && root.hasFrame && root.source.length > 0
+    property string _publishedOutput: ""
+    function syncPublisher(): void {
+        if (_publishedOutput && (!canPublish || _publishedOutput !== publishOutput)) {
+            Wallpapers.clearVideoSource(_publishedOutput, root)
+            _publishedOutput = ""
+        }
+        if (canPublish && _publishedOutput !== publishOutput) {
+            _publishedOutput = publishOutput
+            Wallpapers.publishVideoSource(_publishedOutput, root)
+        }
+    }
+    onCanPublishChanged: publishTimer.restart()
+    onPublishOutputChanged: publishTimer.restart()
+    Component.onDestruction: {
+        if (_publishedOutput) Wallpapers.clearVideoSource(_publishedOutput, root)
+        Wallpapers.setVideoPlaybackDemand(root, null)
+    }
+    Timer { id: publishTimer; interval: 0; onTriggered: root.syncPublisher() }
+
+    readonly property Item mirrorProvider: {
+        if (!root.relayAvailable || !root.mirrorOutput || !root.source) return null
+        const candidate = Wallpapers.videoSources[root.mirrorOutput]
+        if (!candidate || candidate === root || !candidate.canPublish || candidate.source !== root.source
+            || candidate.glyphPlayback !== root.glyphPlayback) return null
+        if (root.shouldPlay && !candidate.shouldPlay) return null
+        if (!root.shouldPlay && !candidate.currentFrame) return null
+        // A reduced derivative must not replace a larger or faster source.
+        if (candidate._decodeHeight > 0 && (root._decodeHeight <= 0 || candidate._decodeHeight < root._decodeHeight)) return null
+        if (candidate.decodeFps > 0 && (root.decodeFps <= 0 || candidate.decodeFps < root.decodeFps)) return null
+        return candidate
+    }
+    readonly property bool mirrored: mirrorLoader.item?.ready ?? false
+    property bool _mirrorTimedOut: false
+    readonly property bool mirrorPending: root.mirrorProvider !== null && mirrorLoader.status !== Loader.Error && !root._mirrorTimedOut
+    onMirrorProviderChanged: root._mirrorTimedOut = false
+    Timer {
+        interval: 650
+        running: root.mirrorPending && !root.mirrored
+        onTriggered: root._mirrorTimedOut = true
+    }
+    onMirroredChanged: {
+        if (root.mirrored) root._mirrorTimedOut = false
+        applySource.restart()
+        root.presentationChanged()
+    }
     // On, `frameShown()` comes with every frame the shown slot gets, for a reader that keeps pace with the video.
     property bool reportFrames: false
     signal frameShown()
+    // A poster, first frame or final opacity change is a presentation event
+    // even when playback is paused or the next derivative is not ready.
+    signal presentationChanged()
+    readonly property bool visualTransition: (root.opacity > 0 && root.opacity < 1) || cleanupTimer.running
+        || (root.mirrored && root.shouldPlay && root.mirrorProvider?.visualTransition === true)
+    onVisualTransitionChanged: root.presentationChanged()
+    onHasFrameChanged: root.presentationChanged()
+    onPresentsChanged: root.presentationChanged()
+    onActiveSlotChanged: root.presentationChanged()
+    readonly property bool currentFrame: root.mirrored ? (root.mirrorProvider?.currentFrame ?? false)
+        : root.hasFrame && root._activePlayer().mediaPath === root.media
+    readonly property bool waitingForGlyphCopy: root.glyphPlayback && root.source.length > 0 && !root._wanted
+    readonly property bool replaceWithPoster: root.waitingForGlyphCopy && !root.currentFrame && poster.status === Image.Ready
+    onReplaceWithPosterChanged: if (root.replaceWithPoster) applySource.restart()
     // An auto-sized player waits for its size instead of opening the full file first.
-    readonly property string optimizedSource: !root.media || (root.fastPreview && root._previewMedia === root.media) || (root.decodeHeight < 0 && root.height <= 0) ? ""
-        : Wallpapers.videoPlaybackPath(root.media, root._decodeHeight, root.decodeFps)
+    readonly property bool _requestCopy: !root.mirrored && !root.mirrorPending && !!root.media
+        && !(root.fastPreview && root._previewMedia === root.media) && !(root.decodeHeight < 0 && root.height <= 0)
+        && !(root.glyphPlayback && (root._decodeHeight <= 0 || root.decodeFps <= 0))
+    readonly property var _copyJob: root._requestCopy
+        ? Wallpapers.videoPlaybackRequest(root.media, root._decodeHeight, root.decodeFps, root.glyphPlayback) : null
+    readonly property string optimizedSource: root._requestCopy
+        ? Wallpapers.videoPlaybackPath(root.media, root._decodeHeight, root.decodeFps, root.glyphPlayback) : ""
+    // Settle dimensions, source and relay availability before claiming work.
+    // The lookup is pure; a destroyed or superseded player cannot leave a
+    // deferred request for another conversion behind.
+    on_CopyJobChanged: copyRequest.restart()
+    Timer {
+        id: copyRequest
+        interval: 0
+        onTriggered: Wallpapers.setVideoPlaybackDemand(root, root._copyJob)
+    }
     readonly property string playbackSource: root._previewMedia === root.media && root.media.length > 0
         ? (root.optimizedSource || root.media) : root.optimizedSource
     property int fillMode: VideoOutput.PreserveAspectCrop
     property bool shouldPlay: true
     property bool enableTransitions: true
-    property int transitionBaseDuration: 800
+    property int transitionBaseDuration: Wallpapers.configuredTransitionDuration
 
-    readonly property int effectiveDuration: (root.enableTransitions && Appearance.animationsEnabled)
-        ? Appearance.calcEffectiveDuration(root.transitionBaseDuration) : 0
+    readonly property int effectiveDuration: (root.enableTransitions && (!root.glyphPlayback || root.previewBlend) && Appearance.animationsEnabled && root.transitionType !== "none")
+        ? Appearance.calcEffectiveDuration(TransitionPolicy.duration(root.frameShader || root.transitionType, root.transitionBaseDuration)) : 0
 
     // A loop never cuts: a little before the end the same file starts again in the other slot and the two blend.
     // Off, or for a clip too short to blend, the player loops by itself.
     property bool seamlessLoop: true
     readonly property int loopBlend: Appearance.animationsEnabled ? 1100 : 0
     property bool _relapping: false
-    readonly property int _fade: root._relapping ? root.loopBlend : root.effectiveDuration
+    property int _swapDuration: 0
+    readonly property int _fade: cleanupTimer.running ? root._swapDuration : root._relapping ? root.loopBlend : root.effectiveDuration
     // While frames are reported and it plays, the blend steps with the shown slot's frames: an opacity animation ran
     // at the display's rate (75 frames a second for every loop's blend) under glyphs that read it fifteen times a second.
-    readonly property bool _paced: root.reportFrames && root.shouldPlay && Appearance.animationsEnabled
+    readonly property bool _paced: root.glyphPlayback && root.reportFrames && root.shouldPlay && Appearance.animationsEnabled
     property real _blend: 1
     property double _swapAt: 0
 
@@ -82,9 +180,11 @@ Item {
     property bool _loopCut: false
     property bool _slotAHasFrame: false
     property bool _slotBHasFrame: false
-    readonly property bool hasFrame: root.activeSlot === 0
-        ? root._slotAHasFrame : root._slotBHasFrame
+    readonly property bool hasFrame: root.mirrored || (root.activeSlot === 0
+        ? root._slotAHasFrame : root._slotBHasFrame)
     readonly property bool covers: root.hasFrame || poster.status === Image.Ready
+    readonly property bool posterReady: poster.status === Image.Ready
+    readonly property bool mediaFailed: root.media.length > 0 && root._unplayable === root.media
 
     function _activePlayer(): var { return root.activeSlot === 0 ? playerA : playerB }
     // Where the clip on screen is, in milliseconds. A still is only the clip's first frame; anything that wants the
@@ -111,13 +211,13 @@ Item {
             released.stop()
             root._left = ""
             root._last = root.source
-        } else if (root.linger > 0 && root.hasFrame) {
+        } else if (root.linger > 0 && root.hasFrame && !(root.releaseOnCover && root.coverReady)) {
             root._left = root._last
             lingering.restart()
         }
         applySource.restart()
     }
-    Component.onCompleted: applySource.restart()
+    Component.onCompleted: { applySource.restart(); publishTimer.restart(); copyRequest.restart() }
     onShouldPlayChanged: root._syncPlayback()
 
     Timer {
@@ -153,7 +253,22 @@ Item {
     function _applySource(): void {
         const next = root._wanted
         root._relapping = false
+        if (root.mirrored) {
+            root.frameShader = ""
+            root._cancelPendingLoad()
+            blendAnimation.stop()
+            cleanupTimer.stop()
+            stall.stop()
+            root._blend = 1
+            playerA.entry = ""
+            playerB.entry = ""
+            return
+        }
         if (!root.media || root._unplayable === root.media) {
+            blendAnimation.stop()
+            cleanupTimer.stop()
+            root._blend = 1
+            root.frameShader = ""
             root._cancelPendingLoad()
             playerA.entry = ""
             playerB.entry = ""
@@ -163,6 +278,15 @@ Item {
         // The file to play is still being looked up: what shows keeps showing.
         if (!next) {
             root._cancelPendingLoad()
+            // A cold Glyph derivative can take seconds. Once the requested
+            // poster is ready, do not keep an unrelated decoder covering it.
+            if (root.replaceWithPoster) {
+                blendAnimation.stop()
+                cleanupTimer.stop()
+                root._blend = 1
+                playerA.entry = ""
+                playerB.entry = ""
+            }
             return
         }
 
@@ -177,7 +301,7 @@ Item {
 
         // No transition wanted, or nothing to fade from: use the visible slot
         // directly and never hold a second decoder.
-        if (!active.entry || !root.hasFrame || root.effectiveDuration <= 0) {
+        if (!active.entry || !root.hasFrame) {
             root._cancelPendingLoad()
             active.show(next)
             root._syncPlayback()
@@ -188,7 +312,16 @@ Item {
         // fade never reveals a black or half-buffered surface.
         root._cancelPendingLoad()
         root._loadingSource = next
-        root._inactivePlayer().show(next)
+        const incoming = root._inactivePlayer()
+        const incomingSlot = 1 - root.activeSlot
+        // A quick reversal can request the outgoing slot while it still
+        // owns a decoded frame. No new first-frame signal will arrive.
+        if (incoming.entry === next && (incomingSlot === 0 ? root._slotAHasFrame : root._slotBHasFrame)) {
+            root._slotReady(incomingSlot, next)
+        } else {
+            root.frameShader = ""
+            incoming.show(next)
+        }
         root._syncPlayback()
     }
 
@@ -208,7 +341,7 @@ Item {
         if (failed !== root._wanted) return
         const path = FileUtils.trimFileProtocol(root.media)
         if (failed.split("\n")[0] !== path)
-            Wallpapers.videoPlaybackFailed(path, root._decodeHeight, root.decodeFps)
+            Wallpapers.videoPlaybackFailed(path, root._decodeHeight, root.decodeFps, root.glyphPlayback)
         else
             root._unplayable = root.media
         applySource.restart()
@@ -251,7 +384,7 @@ Item {
     Timer {
         interval: 500
         repeat: true
-        running: root.seamlessLoop && !root._loopCut && root.shouldPlay && root.loopBlend > 0 && root.hasFrame && root.visible
+        running: !root.mirrored && root.seamlessLoop && !root._loopCut && root.shouldPlay && root.loopBlend > 0 && root.hasFrame && root.visible
         onTriggered: {
             const active = root._activePlayer()
             if (active.duration < 6000 || root._loadingSource || cleanupTimer.running) return
@@ -261,16 +394,31 @@ Item {
 
     // Called by a slot once it can actually show a frame.
     function _slotReady(slotIndex: int, entry: string): void {
-        if (!root._loadingSource || entry !== root._loadingSource)
+        if (!root._loadingSource || entry !== root._loadingSource || entry !== root._wanted)
             return
         if (slotIndex === root.activeSlot)
             return
+        root.frameShader = ""
+        // A same-video derivative or seamless loop stays a normal blend.
+        if (!root._relapping && root.effectiveDuration > 0 && root._activePlayer().mediaPath !== root._inactivePlayer().mediaPath) {
+            root.frameShader = root.glyphPlayback ? "" : TransitionPolicy.resolve(root.transitionType)
+        }
+        blendAnimation.stop()
+        cleanupTimer.stop()
+        root._swapDuration = root._relapping ? root.loopBlend : root.effectiveDuration
         root._loadingSource = ""
         root._swapAt = Date.now()
-        root._blend = root._fade > 0 ? 0 : 1
+        root._blend = root._swapDuration > 0 ? 0 : 1
         root.activeSlot = slotIndex
+        if (root._swapDuration <= 0) {
+            cleanupTimer.stop()
+            root._inactivePlayer().entry = ""
+            root.frameShader = ""
+        } else {
+            cleanupTimer.restart()
+            if (!root._paced) blendAnimation.restart()
+        }
         root._syncPlayback()
-        cleanupTimer.restart()
     }
 
     function _handleFrame(slotIndex: int, player: var): void {
@@ -306,15 +454,48 @@ Item {
         }
     }
 
+    // Animation progress is independent of the media's FPS (e.g. 24/30 FPS
+    // footage on a 75/144 Hz display). A single clock also keeps the two
+    // opacities and the replica on precisely the same phase.
+    NumberAnimation {
+        id: blendAnimation
+        target: root
+        property: "_blend"
+        from: 0
+        to: 1
+        duration: root._swapDuration
+        easing.type: TransitionPolicy.isStudio(root.frameShader) ? Easing.Linear : Easing.BezierSpline
+        easing.bezierCurve: Appearance.animationCurves.standard
+    }
+    on_PacedChanged: {
+        if (!cleanupTimer.running) return
+        // Motion can be paused mid-transition. Finish cleanly instead of
+        // waiting for a decoder frame which will never arrive.
+        if (root._paced) blendAnimation.stop()
+        else {
+            blendAnimation.stop()
+            root._blend = 1
+        }
+    }
+    onGlyphPlaybackChanged: if (root.glyphPlayback && root.frameShader) {
+        blendAnimation.stop()
+        cleanupTimer.stop()
+        root._blend = 1
+        root.frameShader = ""
+        if (!root._loadingSource) root._inactivePlayer().entry = ""
+    }
+
     // Release the slot that finished fading out so it stops decoding.
     Timer {
         id: cleanupTimer
-        interval: Math.max(root._fade, 1) + 80
+        interval: Math.max(root._swapDuration, 1) + 80
         onTriggered: {
             const stale = root._inactivePlayer()
             if (root._loadingSource && stale.entry === root._loadingSource)
                 return
+            blendAnimation.stop()
             root._blend = 1
+            root.frameShader = ""
             stale.entry = ""
             root._relapping = false
         }
@@ -323,52 +504,41 @@ Item {
     // Until a frame plays, the video's still: opening the file shows the picture, not a hole in the desktop.
     Timer {
         id: posterHold
-        interval: Math.max(root._fade, 1) + 120
+        interval: 120
     }
     Image {
         id: poster
         anchors.fill: parent
         visible: source.toString().length > 0
-        source: root.media !== "" && (!root.hasFrame || posterHold.running) ? Wallpapers.stillUrlFor(root.media) : ""
-        sourceSize: Qt.size(Math.ceil(root.width * (root.Window.window?.devicePixelRatio ?? 1)),
-            Math.ceil(root.height * (root.Window.window?.devicePixelRatio ?? 1)))
+        source: root.media !== "" && (!root.hasFrame || posterHold.running || (root.waitingForGlyphCopy && !root.currentFrame)) ? Wallpapers.stillUrlFor(root.media) : ""
+        sourceSize: root.glyphPlayback && root._decodeHeight > 0
+            ? Qt.size(Math.max(1, Math.ceil(root._decodeHeight * root.width / Math.max(1, root.height))), root._decodeHeight)
+            : Qt.size(Math.ceil(root.width * (root.Window.window?.devicePixelRatio ?? 1)),
+                Math.ceil(root.height * (root.Window.window?.devicePixelRatio ?? 1)))
         fillMode: root.fillMode
         asynchronous: true
         cache: false
+        onStatusChanged: root.presentationChanged()
     }
 
     VideoOutput {
         id: outputA
         anchors.fill: parent
-        endOfStreamPolicy: root.releaseOnCover ? VideoOutput.KeepLastFrame : VideoOutput.ClearOutput
+        endOfStreamPolicy: (root.releaseOnCover || root.glyphPlayback) ? VideoOutput.KeepLastFrame : VideoOutput.ClearOutput
         fillMode: root.fillMode
-        visible: opacity > 0
-        opacity: !root._slotAHasFrame ? 0 : root.activeSlot === 0 ? (root._paced ? root._blend : 1) : (root._paced ? 1 - root._blend : 0)
-        Behavior on opacity {
-            enabled: Appearance.animationsEnabled && !root._paced
-            NumberAnimation {
-                duration: root._fade
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Appearance.animationCurves.standard
-            }
-        }
+        visible: !root.mirrored && opacity > 0
+        z: root.activeSlot === 0 ? 1 : 0
+        opacity: root.slotOpacity(0)
     }
 
     VideoOutput {
         id: outputB
         anchors.fill: parent
-        endOfStreamPolicy: root.releaseOnCover ? VideoOutput.KeepLastFrame : VideoOutput.ClearOutput
+        endOfStreamPolicy: (root.releaseOnCover || root.glyphPlayback) ? VideoOutput.KeepLastFrame : VideoOutput.ClearOutput
         fillMode: root.fillMode
-        visible: opacity > 0
-        opacity: !root._slotBHasFrame ? 0 : root.activeSlot === 1 ? (root._paced ? root._blend : 1) : (root._paced ? 1 - root._blend : 0)
-        Behavior on opacity {
-            enabled: Appearance.animationsEnabled && !root._paced
-            NumberAnimation {
-                duration: root._fade
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Appearance.animationCurves.standard
-            }
-        }
+        visible: !root.mirrored && opacity > 0
+        z: root.activeSlot === 1 ? 1 : 0
+        opacity: root.slotOpacity(1)
     }
 
     Connections {
@@ -393,21 +563,63 @@ Item {
 
     Connections {
         target: root.activeSlot === 0 ? outputA.videoSink : outputB.videoSink
-        enabled: root.reportFrames
+        enabled: root.reportFrames && !root.mirrored
         function onVideoFrameChanged(): void {
-            if (root._blend < 1)
+            if (root._paced && root._blend < 1)
                 root._blend = Math.min(1, (Date.now() - root._swapAt) / Math.max(1, root._fade))
             root.frameShown()
         }
+    }
+
+    Loader {
+        id: cinematicLoader
+        anchors.fill: parent
+        z: 2
+        active: root.shaderCompositing
+        sourceComponent: WallpaperVideoTransition {
+            shaderName: root.frameShader || "softWarp"
+            outgoing: root.activeSlot === 0 ? outputB : outputA
+            incoming: root.activeSlot === 0 ? outputA : outputB
+            progress: root.frameShaderProgress
+            captureHeight: root.glyphPlayback ? root._decodeHeight : 0
+            liveFrames: root.shouldPlay
+            onShaderFailed: root.frameShader = ""
+        }
+    }
+
+    // Old runtimes never instantiate the native component. A failed or absent
+    // relay leaves the original two-slot decoder path untouched.
+    Loader {
+        id: mirrorLoader
+        anchors.fill: parent
+        active: root.mirrorProvider !== null
+        visible: root.mirrored
+        source: active ? Qt.resolvedUrl("WallpaperVideoReplica.qml") : ""
+        onLoaded: {
+            item.provider = Qt.binding(() => root.mirrorProvider)
+            item.fillMode = Qt.binding(() => root.fillMode)
+            item.maxFps = Qt.binding(() => root.decodeFps)
+            item.playing = Qt.binding(() => root.shouldPlay)
+        }
+    }
+    Connections {
+        target: mirrorLoader.item
+        function onFrameShown(): void { if (root.reportFrames) root.frameShown() }
+    }
+    Connections {
+        target: root.mirrorProvider
+        function onPresentationChanged(): void { if (root.mirrored) root.presentationChanged() }
     }
 
     // No audioOutput is assigned, so wallpapers stay silent.
     MediaPlayer {
         id: playerA
         property string entry: ""
+        property string mediaPath: ""
         source: FileUtils.fileUrl(entry.split("\n")[0])
         function show(next: string): void {
             if (entry !== next && entry.split("\n")[0] === next.split("\n")[0]) entry = ""
+            mediaPath = root.media
             entry = next
             stall.restart()
         }
@@ -423,9 +635,11 @@ Item {
     MediaPlayer {
         id: playerB
         property string entry: ""
+        property string mediaPath: ""
         source: FileUtils.fileUrl(entry.split("\n")[0])
         function show(next: string): void {
             if (entry !== next && entry.split("\n")[0] === next.split("\n")[0]) entry = ""
+            mediaPath = root.media
             entry = next
             stall.restart()
         }

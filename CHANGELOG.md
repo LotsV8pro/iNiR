@@ -5,6 +5,138 @@ All notable changes to iNiR will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.1] - 2026-12-14
+
+### Added
+
+#### Compositors and installation
+
+- Added experimental Jay 1.15.1 support for new and existing installations. Existing configurations are kept. Native gaps, rounded corners and compositor blur are not supported ([setup and limitations](https://inir.space/docs/compositors/#jay-experimental)).
+- All families expose Jay display settings: tearing, VRR, resolution, refresh rate, scale and rotation. Unconfirmed display changes revert after 15 seconds.
+- Jay supports native windows and per-display workspaces in docks, taskbars and Task View, Alt+Tab and still window previews. Live previews and pins are not supported; integration is experimental.
+- Moved installation, update, rollback and repair to native `inir` commands. Existing commands and options stay the same.
+
+#### Desktop and wallpaper
+
+- Added seven wallpaper transitions in every family: Photo Cutout, Crop Relay, Soft Warp, Film Gate, Silk Fold, Glass Tide and Orbit Print. Shader transitions now work with videos and with changes between a picture and a video.
+- Browse and download online pictures and video loops in every family's wallpaper picker or the wider gallery. Enable or disable each source individually: Wallhaven, Wikimedia Commons, Konachan, yande.re, Safebooru, Danbooru, MotionBGs, MoeWalls, LiveWallpapers4Free, DesktopHut, Sakugabooru and Commons Video.
+- Wallpaper transitions have an Automatic duration that fits each style. The old 800 ms default moves to Automatic; durations you set yourself are kept.
+- Added Breeze, which animates Glyph wallpapers over pictures and live video.
+- Pointer glyphs have separate switches for artwork, galleries, the lock screen, Settings and the desktop.
+- Album covers and pictures can break into dust under the pointer. Off by default.
+- Added a capsule shape to the audio visualizer bars.
+
+#### Families
+
+- Early experimental SDDM layout editor for all four families. Drafts leave the active login screen unchanged; applying layouts is opt-in. Not recommended for daily use: real-greeter validation is incomplete. Keep a working theme and recovery method.
+- The welcome wizard previews families and desktop layouts, offers installed languages and reduced motion, and keeps the installation wallpaper or lets you choose another. Families can provide their own final step.
+- Material's dashboard has adaptive layouts.
+- Added a compact Island dashboard to iRiS, with segmented navigation, a stable width and respect for location privacy.
+- Added selectable glass finishes to iRiS.
+- Added a pure black or soft Black app background to iRiS, independent of the shell's own colours.
+- Waffle's Start menu has more layouts.
+- NiHiL's dashboard has tabs, and its Settings have a density option.
+- NiHiL Settings preview each material and pattern.
+- NiHiL has its own Hub page, in a grid or a list, with dependencies, sources and permissions on each item.
+- Custom widgets can ask for keyboard focus ([#347](https://github.com/snowarch/iNiR/pull/347)).
+
+#### Hub
+
+- Before updating Hub items, you can review new permissions and network destinations. Other updates continue without waiting.
+- Hub item pages link to the author's profile and the item's own support page, from Settings and from `inir hub`.
+- Added iNiRPrint, for CUPS printers and SANE scanners, with live status, ink levels and print queues ([inir-hub#64](https://github.com/snowarch/inir-hub/pull/64), [inir-hub#71](https://github.com/snowarch/inir-hub/pull/71)).
+- Added iNiR Calendar with year, month, week, day, agenda and task views ([inir-hub#68](https://github.com/snowarch/inir-hub/pull/68), [inir-hub#69](https://github.com/snowarch/inir-hub/pull/69), [inir-hub#72](https://github.com/snowarch/inir-hub/pull/72), [inir-hub#73](https://github.com/snowarch/inir-hub/pull/73)).
+- Added the Bluetooth widget, which shows the headset you wear and its battery first ([inir-hub#65](https://github.com/snowarch/inir-hub/pull/65)).
+- InirConnect 2.0 adds a NiHiL view, an embedded screen mirror and full KDE Connect support ([inir-hub#56](https://github.com/snowarch/inir-hub/pull/56), [inir-hub#57](https://github.com/snowarch/inir-hub/pull/57), [inir-hub#58](https://github.com/snowarch/inir-hub/pull/58), [inir-hub#70](https://github.com/snowarch/inir-hub/pull/70)).
+- rmpc 1.6 can follow the colours of the playing cover and adds layouts and style options ([inir-hub#61](https://github.com/snowarch/inir-hub/pull/61)).
+
+### Changed
+
+#### Desktop and system
+
+- Replaced wf-recorder with GPU Screen Recorder in all families. Setup installs it; recording requires version 5.13.8 or newer and a physical display.
+- Notification and session sounds start off, and Orbit is the default sound pack. Existing settings move to this once; a pack you chose yourself, other than Classic, is kept.
+- Pointer glyphs and Glyph wallpapers start off. New profiles fade between wallpapers.
+- Launcher search ranks app names, desktop IDs and commands ahead of fuzzy matches. Ordinary app searches no longer show calculator results ([#371](https://github.com/snowarch/iNiR/issues/371)).
+
+#### Families
+
+- Settings in every family show widgets, themes and choices as small previews of the result.
+- iRiS Prism Settings follow the wallpaper and the light or dark scheme. The sidebar is grouped into chapters and lists daily pages first.
+- Prism’s Applications button uses a luminous constellation that follows the palette and responds to pointer movement when Glyph is enabled.
+- iRiS starts with a material coloured by the wallpaper. Prism previews and preset cards follow the active scheme.
+- Waffle's Settings use lighter grouped surfaces with live colours. Its Start menu and Task View are rebuilt on the same controls.
+- New Waffle installs dock the taskbar and use the sail and upper clock. Existing settings are kept.
+- Material's default dashboard groups calendar and GitHub, media and tasks, and system information into three columns. Custom layouts are kept.
+- Material and Waffle release closed panels when memory runs low and keep them ready otherwise.
+- NiHiL restarts its version numbers at 1.4.0. Installed copies update normally.
+
+#### Wallpaper and defaults
+
+- Wallpaper previews wait until you stop on a picture before changing the desktop. Videos wait longer than stills. Cinematic shaders and manual durations keep their full timing.
+- Fresh installations use a new illustration from iNiR-Walls. Existing wallpapers are kept.
+- Decorative empty states in Material, Waffle and NiHiL are optional.
+
+### Fixed
+
+#### Desktop and wallpaper
+
+- Fixed the bar, dock and Waffle taskbar briefly showing twice when the wallpaper changed ([#372](https://github.com/snowarch/iNiR/issues/372)).
+- Fixed overlapping palette changes when the wallpaper or theme changed quickly ([#353](https://github.com/snowarch/iNiR/issues/353)).
+- Fixed neutral live wallpapers taking on a false colour with Glyph at high vividness.
+- Fixed the outgoing video disappearing before the next picture was ready, including with transitions off.
+- Fixed the selected wallpaper preview jumping while moving past a video in the iRiS picker.
+- Fixed the iRiS wallpaper picker cutting off its toolbar on narrow screens ([#339](https://github.com/snowarch/iNiR/issues/339)).
+- Fixed light presets opening the welcome wizard and Settings in the dark scheme.
+- Fixed low-contrast text on some theme presets.
+- Applications follow the active NiHiL palette, and the iRiS Island stays clear of the wallpaper picker.
+- Fixed the desktop selection staying on a display after it was disconnected.
+
+#### Session and system
+
+- Fixed the lock screen failing to unlock after waking from suspend when the authentication conversation was interrupted ([#349](https://github.com/snowarch/iNiR/issues/349)).
+- Fixed system password prompts ignoring PAM prompts and choosing an identity the authority did not offer ([#349](https://github.com/snowarch/iNiR/issues/349)).
+- Fixed the network piece following an unused wired profile instead of the active connection, showing no signal at full strength and asking for a password for saved Wi-Fi ([#366](https://github.com/snowarch/iNiR/issues/366), [#367](https://github.com/snowarch/iNiR/issues/367), [#368](https://github.com/snowarch/iNiR/issues/368)).
+- Fixed Umbriel's focus-follows-pointer setting staying on click focus ([#355](https://github.com/snowarch/iNiR/issues/355)).
+- Fixed Umbriel actions reaching stale windows and focus moving to the wrong display.
+- Fixed volume changes going to the wrong device after switching audio outputs.
+- Fixed cameras plugged in after login not showing in the privacy indicator.
+- Fixed autostart ignoring a custom XDG config directory.
+- Fixed the fonts that iNiR installs being missing until after the first login.
+- Fixed the frame limiter and game monitor reading only one MangoHud configuration. They now follow the session, standard and Goverlay configurations.
+- Updates stop when local changes cannot be saved, instead of overwriting them.
+- Rollback restores complete snapshots, and updates check runit activation.
+- Fixed updates removing inactive components and designs you installed yourself.
+- Fixed frame resumption when layers reappear in QS-RS. NVIDIA Pascal Overview with driver 580xx remains unverified on that hardware ([#369](https://github.com/snowarch/iNiR/issues/369)).
+
+#### Families
+
+- Fixed the iRiS media notice naming the previous player after another one resumed ([#340](https://github.com/snowarch/iNiR/issues/340)).
+- Fixed the iRiS anime tab freezing on remote covers. Covers are now decoded with size and time limits ([#352](https://github.com/snowarch/iNiR/issues/352)).
+- Fixed floating windows missing from workspace cards ([#351](https://github.com/snowarch/iNiR/issues/351)).
+- Added power actions to the iRiS desktop menu. Custom and empty menus are kept ([#357](https://github.com/snowarch/iNiR/issues/357)).
+- Gave the iRiS Control Center a distinct default icon. Custom icons are kept ([#365](https://github.com/snowarch/iNiR/issues/365)).
+- Fixed the open iRiS Island covering the dock, and the Island and wallpaper picker overlapping.
+- Fixed Material menus closing before the pointer left them, and the right sidebar not scrolling when it did not fit.
+- Fixed Material tray menus not closing on Niri.
+- Fixed the add and edit buttons covering task actions in Material's dashboard.
+- Fixed Waffle's Notification Center not fitting small screens and tray menus not taking keyboard focus.
+- Fixed custom themes being lost when saving or migrating them was interrupted.
+- Fixed keyboard focus leaving the focused item in Settings and Edit Mode.
+- Fixed weather readings showing -0 or undefined.
+
+### Issues / PRs
+
+- Fixed [#339](https://github.com/snowarch/iNiR/issues/339), [#340](https://github.com/snowarch/iNiR/issues/340), [#349](https://github.com/snowarch/iNiR/issues/349), [#351](https://github.com/snowarch/iNiR/issues/351), [#352](https://github.com/snowarch/iNiR/issues/352), [#353](https://github.com/snowarch/iNiR/issues/353), [#355](https://github.com/snowarch/iNiR/issues/355), [#357](https://github.com/snowarch/iNiR/issues/357), [#365](https://github.com/snowarch/iNiR/issues/365), [#366](https://github.com/snowarch/iNiR/issues/366), [#367](https://github.com/snowarch/iNiR/issues/367), [#368](https://github.com/snowarch/iNiR/issues/368), [#371](https://github.com/snowarch/iNiR/issues/371), [#372](https://github.com/snowarch/iNiR/issues/372).
+- Still awaiting verification on NVIDIA Pascal with driver 580xx: [#369](https://github.com/snowarch/iNiR/issues/369). Reports [#356](https://github.com/snowarch/iNiR/issues/356), [#358](https://github.com/snowarch/iNiR/issues/358) and [#362](https://github.com/snowarch/iNiR/issues/362) remain open pending further information.
+- Parts: [qs-rs v0.1.20](https://github.com/snowarch/qs-rs/releases/tag/v0.1.20), [inir-accel v0.1.11](https://github.com/snowarch/inir-accel/releases/tag/v0.1.11), [inir-cli v0.2.26](https://github.com/snowarch/inir-cli/releases/tag/v0.2.26) and [inir-files v0.2.5](https://github.com/snowarch/inir-files/releases/tag/v0.2.5). Family changes require the corresponding [Hub](https://inir.space/hub) updates: Material 2.36.36, iRiS 2.33.177, Waffle 2.34.52, NiHiL 1.4.4 and Prism 1.1.3.
+
+### Contributors
+
+- Thanks to [@Thethys84](https://github.com/Thethys84) for keyboard focus in custom widgets.
+- Thanks to [@LATAR-web](https://github.com/LATAR-web), [@lothesito](https://github.com/lothesito), [@Imperiumjervi](https://github.com/Imperiumjervi) and [@kaz-py](https://github.com/kaz-py) for Hub contributions.
+- Thanks to the issue reporters: [@Rawnak0001](https://github.com/Rawnak0001), [@n0xght](https://github.com/n0xght), [@WynnCr](https://github.com/WynnCr), [@emuwar-alt](https://github.com/emuwar-alt), [@TildeEthDoUsPart](https://github.com/TildeEthDoUsPart), [@kichcloud](https://github.com/kichcloud), [@Qiiks](https://github.com/Qiiks), [@tflori](https://github.com/tflori), [@everchosen616](https://github.com/everchosen616), [@Chibisueru](https://github.com/Chibisueru).
+
 ## [3.2.0] - 2026-12-05
 
 ### Added

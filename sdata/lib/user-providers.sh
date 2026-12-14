@@ -32,6 +32,12 @@ JETBRAINS_NERD_VERSION="3.5.1"
 JETBRAINS_NERD_SHA256="04d5e8f903693f9dd13e16f867e994834e681eb3c72c0d337a770dcda09010cf"
 JETBRAINS_NERD_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v${JETBRAINS_NERD_VERSION}/JetBrainsMono.tar.xz"
 
+# The native provider owns download verification and confined extraction.
+# Historical CLIs keep this bootstrap recipe until the published floor moves.
+prepare_user_archive() {
+  inir_native_cli third-party archive "$1" "$2" "$3" "${4:-0}"
+}
+
 install_user_adw_gtk3() {
   local data_home theme_dir marker_dir marker temp_dir archive
   data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -46,10 +52,7 @@ install_user_adw_gtk3() {
 
   temp_dir="$(mktemp -d)" || return 1
   archive="$temp_dir/adw-gtk3.tar.xz"
-  if ! curl -fsSL --max-time 90 -o "$archive" "$ADW_GTK3_URL" \
-      || ! printf '%s  %s\n' "$ADW_GTK3_SHA256" "$archive" | sha256sum -c - >/dev/null \
-      || ! mkdir -p "$temp_dir/extract" \
-      || ! tar -xJf "$archive" -C "$temp_dir/extract" \
+  if ! prepare_user_archive "$ADW_GTK3_URL" "$ADW_GTK3_SHA256" "$temp_dir/extract" 0 \
       || [[ ! -d "$temp_dir/extract/adw-gtk3" || ! -d "$temp_dir/extract/adw-gtk3-dark" ]]; then
     rm -rf "$temp_dir"
     log_warning "Could not provision verified adw-gtk3 v${ADW_GTK3_VERSION}"
@@ -80,11 +83,9 @@ install_user_whitesur_icons() {
 
   temp_dir="$(mktemp -d)" || return 1
   archive="$temp_dir/whitesur-icons.tar.gz"
-  source_dir="$temp_dir/WhiteSur-icon-theme-${WHITESUR_ICON_VERSION}"
+  source_dir="$temp_dir/source"
   stage="$temp_dir/stage"
-  if ! curl -fsSL --max-time 90 -o "$archive" "$WHITESUR_ICON_URL" \
-      || ! printf '%s  %s\n' "$WHITESUR_ICON_SHA256" "$archive" | sha256sum -c - >/dev/null \
-      || ! tar -xzf "$archive" -C "$temp_dir" \
+  if ! prepare_user_archive "$WHITESUR_ICON_URL" "$WHITESUR_ICON_SHA256" "$source_dir" 1 \
       || [[ ! -x "$source_dir/install.sh" ]] \
       || ! mkdir -p "$stage" \
       || ! (cd "$source_dir" && ./install.sh -d "$stage" -t default >/dev/null 2>&1) \
@@ -122,10 +123,7 @@ install_user_capitaine_cursors() {
   temp_dir="$(mktemp -d)" || return 1
   archive="$temp_dir/capitaine.zip"
   extract_dir="$temp_dir/extract"
-  if ! curl -fsSL --max-time 90 -o "$archive" "$CAPITAINE_URL" \
-      || ! printf '%s  %s\n' "$CAPITAINE_SHA256" "$archive" | sha256sum -c - >/dev/null \
-      || ! mkdir -p "$extract_dir" \
-      || ! unzip -q "$archive" -d "$extract_dir" \
+  if ! prepare_user_archive "$CAPITAINE_URL" "$CAPITAINE_SHA256" "$extract_dir" 0 \
       || [[ ! -d "$extract_dir/$dark" || ! -d "$extract_dir/$light" ]]; then
     rm -rf "$temp_dir"
     log_warning "Could not provision verified Capitaine cursors ${CAPITAINE_VERSION}"
@@ -153,59 +151,13 @@ install_user_visual_themes() {
 }
 
 install_user_verified_file() {
-  local label="$1" url="$2" expected_sha="$3" target="$4"
-  local tmp
-
-  if [[ -s "$target" ]] \
-      && printf '%s  %s\n' "$expected_sha" "$target" | sha256sum -c - >/dev/null 2>&1; then
-    return 0
-  fi
-
-  mkdir -p "$(dirname "$target")"
-  tmp="${target}.part.$$"
-  if ! curl -fsSL --max-time 120 -o "$tmp" "$url" \
-      || ! printf '%s  %s\n' "$expected_sha" "$tmp" | sha256sum -c - >/dev/null 2>&1 \
-      || ! mv -f "$tmp" "$target"; then
-    rm -f "$tmp"
-    log_warning "Could not provision verified font: $label"
-    return 1
-  fi
+  inir_native_cli third-party file "$2" "$3" "$4"
 }
 
 install_user_roboto_flex() {
-  local data_home font_dir target temp_dir archive extracted
-  data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-  font_dir="$data_home/fonts"
-  target="$font_dir/RobotoFlex.ttf"
-
-  if [[ -s "$target" ]] \
-      && printf '%s  %s\n' "$ROBOTO_FLEX_FONT_SHA256" "$target" | sha256sum -c - >/dev/null 2>&1; then
-    return 0
-  fi
-
-  temp_dir="$(mktemp -d)" || return 1
-  archive="$temp_dir/roboto-flex.zip"
-  extracted="$temp_dir/RobotoFlex.ttf"
-  if ! curl -fsSL --max-time 120 -o "$archive" \
-      "https://github.com/googlefonts/roboto-flex/releases/download/${ROBOTO_FLEX_VERSION}/roboto-flex-fonts.zip" \
-      || ! printf '%s  %s\n' "$ROBOTO_FLEX_SHA256" "$archive" | sha256sum -c - >/dev/null 2>&1 \
-      || ! name="$(unzip -Z1 "$archive" | grep -m1 '/variable/.*\.ttf$')" \
-      || ! unzip -p "$archive" "${name//\[/[[]}" > "$extracted"; then  # unzip reads [...] as a wildcard: [[] is a [
-    rm -rf "$temp_dir"
-    log_warning "Could not extract verified Roboto Flex ${ROBOTO_FLEX_VERSION}"
-    return 1
-  fi
-  if ! printf '%s  %s\n' "$ROBOTO_FLEX_FONT_SHA256" "$extracted" | sha256sum -c - >/dev/null 2>&1; then
-    rm -rf "$temp_dir"
-    log_warning "Roboto Flex extracted font checksum mismatch"
-    return 1
-  fi
-  mkdir -p "$font_dir"
-  if ! install -m 0644 "$extracted" "$target"; then
-    rm -rf "$temp_dir"
-    return 1
-  fi
-  rm -rf "$temp_dir"
+  inir_native_cli third-party font \
+    "https://github.com/googlefonts/roboto-flex/releases/download/${ROBOTO_FLEX_VERSION}/roboto-flex-fonts.zip" \
+    "$ROBOTO_FLEX_SHA256" "${XDG_DATA_HOME:-$HOME/.local/share}/fonts/RobotoFlex.ttf" "$ROBOTO_FLEX_FONT_SHA256"
 }
 
 install_user_fonts() {
@@ -295,77 +247,44 @@ install_user_fonts() {
 
 # JetBrains Mono with Nerd Font glyphs, the shell's monospace face, for a distro that packages only the plain font.
 install_user_jetbrains_nerd() {
-  local data_home font_dir marker_dir marker temp_dir archive
+  local data_home font_dir marker_dir marker temp_dir
   data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
   font_dir="$data_home/fonts/JetBrainsMonoNerd"
   marker_dir="$data_home/inir/providers"
   marker="$marker_dir/jetbrains-mono-nerd"
 
-  if compgen -G "$font_dir/JetBrainsMonoNerdFont-*.ttf" >/dev/null \
-      && [[ "$(cat "$marker" 2>/dev/null || true)" == "${JETBRAINS_NERD_VERSION}:${JETBRAINS_NERD_SHA256}" ]]; then
+  # Keep an existing usable system/user installation, including the old XBPS
+  # aggregate package. No download, duplicate faces or package removal.
+  if [[ -n "$(fc-list ':family=JetBrainsMono Nerd Font:style=Regular' file 2>/dev/null)" \
+      && -n "$(fc-list ':family=JetBrainsMono Nerd Font:style=Bold' file 2>/dev/null)" \
+      && -n "$(fc-list ':family=JetBrainsMono Nerd Font:style=Italic' file 2>/dev/null)" \
+      && -n "$(fc-list ':family=JetBrainsMono Nerd Font:style=Bold Italic' file 2>/dev/null)" ]]; then
     return 0
   fi
 
   temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/inir-jbm.XXXXXX")" || return 1
-  archive="$temp_dir/JetBrainsMono.tar.xz"
-  if ! curl -fsSL --max-time 300 -o "$archive" "$JETBRAINS_NERD_URL" \
-      || ! printf '%s  %s\n' "$JETBRAINS_NERD_SHA256" "$archive" | sha256sum -c - >/dev/null 2>&1 \
-      || ! mkdir -p "$temp_dir/extract" \
-      || ! tar -xJf "$archive" -C "$temp_dir/extract" --wildcards 'JetBrainsMonoNerdFont-*.ttf' \
+  if ! prepare_user_archive "$JETBRAINS_NERD_URL" "$JETBRAINS_NERD_SHA256" "$temp_dir/extract" 0 \
       || ! compgen -G "$temp_dir/extract/JetBrainsMonoNerdFont-*.ttf" >/dev/null; then
     rm -rf "$temp_dir"
     log_warning "Could not provision verified JetBrains Mono Nerd Font ${JETBRAINS_NERD_VERSION}"
     return 1
   fi
-  rm -rf "$font_dir"
-  mkdir -p "$font_dir" "$marker_dir"
-  if ! install -m 0644 "$temp_dir"/extract/JetBrainsMonoNerdFont-*.ttf "$font_dir/"; then
+  # Retain the complete JetBrains family (including Mono/Propo/NL) and its
+  # license, without deleting any unrelated user files in the directory.
+  if [[ -L "$font_dir" ]] || ! mkdir -p "$font_dir" "$marker_dir" \
+      || ! install -m 0644 "$temp_dir"/extract/JetBrainsMono*NerdFont*-*.ttf "$temp_dir/extract/OFL.txt" "$font_dir/"; then
     rm -rf "$temp_dir"
     return 1
   fi
   printf '%s\n' "${JETBRAINS_NERD_VERSION}:${JETBRAINS_NERD_SHA256}" > "$marker"
   rm -rf "$temp_dir"
-  fc-cache -f "$data_home/fonts" >/dev/null 2>&1 || true
+  fc-cache -f "$data_home/fonts" >/dev/null 2>&1
 }
 
 # install_user_binary NAME VERSION URL SHA256 [MEMBER]: a pinned upstream program into XDG_BIN_HOME. MEMBER is its path
 # inside a tar archive; without one the download is the program itself.
 install_user_binary() {
-  local name="$1" version="$2" url="$3" sha="$4" member="${5:-}"
-  local target marker_dir marker temp_dir file
-  target="${XDG_BIN_HOME:-$HOME/.local/bin}/$name"
-  marker_dir="${XDG_DATA_HOME:-$HOME/.local/share}/inir/providers"
-  marker="$marker_dir/$name"
-
-  if [[ -x "$target" && "$(cat "$marker" 2>/dev/null || true)" == "${version}:${sha}" ]]; then
-    return 0
-  fi
-
-  temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/inir-$name.XXXXXX")" || return 1
-  file="$temp_dir/download"
-  if ! curl -fsSL --max-time 300 -o "$file" "$url" \
-      || ! printf '%s  %s\n' "$sha" "$file" | sha256sum -c - >/dev/null 2>&1; then
-    rm -rf "$temp_dir"
-    log_warning "Could not download verified $name $version"
-    return 1
-  fi
-  if [[ -n "$member" ]]; then
-    if ! tar -xf "$file" -C "$temp_dir" "$member" 2>/dev/null; then
-      rm -rf "$temp_dir"
-      log_warning "$name $version: $member is not in the archive"
-      return 1
-    fi
-    file="$temp_dir/$member"
-  fi
-  if [[ ! -s "$file" ]] || ! install -Dm755 "$file" "$target"; then
-    rm -rf "$temp_dir"
-    log_warning "Could not install $name to $target"
-    return 1
-  fi
-  mkdir -p "$marker_dir"
-  printf '%s\n' "${version}:${sha}" > "$marker"
-  rm -rf "$temp_dir"
-  log_success "$name $version installed"
+  inir_native_cli third-party binary "$@"
 }
 
 # darkly_find SUBDIR NAME [PLUGIN_DIR]: Darkly's NAME under SUBDIR of the Qt plugin dirs, PLUGIN_DIR first
@@ -418,11 +337,9 @@ install_darkly_source() {
 
   temp_dir="$(mktemp -d)" || return 1
   archive="$temp_dir/darkly.tar.gz"
-  source_dir="$temp_dir/Darkly-${DARKLY_VERSION}"
+  source_dir="$temp_dir/source"
   build_dir="$temp_dir/build"
-  if ! curl -fsSL --max-time 120 -o "$archive" "$DARKLY_SOURCE_URL" \
-      || ! printf '%s  %s\n' "$DARKLY_SOURCE_SHA256" "$archive" | sha256sum -c - >/dev/null 2>&1 \
-      || ! tar -xzf "$archive" -C "$temp_dir"; then
+  if ! prepare_user_archive "$DARKLY_SOURCE_URL" "$DARKLY_SOURCE_SHA256" "$source_dir" 1; then
     rm -rf "$temp_dir"
     log_warning "Could not fetch verified Darkly v${DARKLY_VERSION} source"
     return 1
@@ -555,50 +472,21 @@ UMBRIEL_PREFIX=/usr/local
 
 umbriel_build_record() { printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/inir/providers/umbriel"; }
 
-# umbriel_build_current: both pins are what is built here, and both programs still start on today's libraries
-umbriel_build_current() {
-  [[ "$(cat "$(umbriel_build_record)" 2>/dev/null)" == "$UMBRIEL_COMMIT:$UMBRIEL_PORTAL_COMMIT" ]] \
-    && home_build_runs "$UMBRIEL_PREFIX/bin/umbriel" \
-    && home_build_runs "$UMBRIEL_PREFIX/libexec/xdg-desktop-portal-umbriel"
+native_umbriel_provider() {
+  local payload
+  payload="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || return 1
+  SKIP_ALLDEPS="${SKIP_ALLDEPS:-false}" USE_ELEVATE="${USE_ELEVATE:-false}" \
+    inir_native_cli compositor-package "$1" "$payload"
 }
 
-# umbriel_meson_install NAME COMMIT SHA256 DIR JOBS MESON_OPTION...: one noctalia-dev project at its commit, checked
-# against its sha256, built in DIR and installed under UMBRIEL_PREFIX
-umbriel_meson_install() {
-  local name="$1" commit="$2" sha="$3" dir="$4/$1" jobs="$5"
-  shift 5
-  mkdir -p "$dir" || return 1
-  if ! curl -fsSL --max-time 300 -o "$dir.tar.gz" "https://github.com/noctalia-dev/$name/archive/$commit.tar.gz" \
-      || ! printf '%s  %s\n' "$sha" "$dir.tar.gz" | sha256sum -c - >/dev/null 2>&1 \
-      || ! tar -xf "$dir.tar.gz" -C "$dir"; then
-    log_warning "Could not fetch verified $name source"
-    return 1
-  fi
-  meson setup "$dir/build" "$dir/$name-$commit" --prefix "$UMBRIEL_PREFIX" --buildtype release "$@" \
-    && meson compile -C "$dir/build" -j "$jobs" \
-    && pkg_sudo meson install -C "$dir/build" --no-rebuild
+# Native GPU Screen Recorder: distro packages first, pinned official source otherwise.
+# KMS needs the upstream capability on a root-owned helper, never on a home build.
+GSR_VERSION=6.2.1
+GSR_COMMIT=663efa8d52ec9c4914d521be82f67769a456fdc7
+gsr_compatible() {
+  inir_native_cli gsr-source check
 }
 
-build_umbriel_source() {
-  umbriel_build_current && return 0
-  local temp_dir jobs record ok=false
-  temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/inir-umbriel.XXXXXX")" || return 1
-  # a C++23 unit of Umbriel takes up to 1.5 GB: one job per 1.5 GB free, never more than the cores
-  jobs="$(awk '/^MemAvailable:/ { print int($2 / 1500000) }' /proc/meminfo)"
-  (( jobs < 1 )) && jobs=1
-  (( jobs > $(nproc) )) && jobs="$(nproc)"
-  tui_info "Building Umbriel ${UMBRIEL_COMMIT:0:12} and its screen-sharing portal (not packaged here; a few minutes)..."
-  if umbriel_meson_install umbriel "$UMBRIEL_COMMIT" "$UMBRIEL_SHA256" "$temp_dir" "$jobs" \
-        -Dtests=disabled -Dharness=disabled \
-      && umbriel_meson_install xdg-desktop-portal-umbriel "$UMBRIEL_PORTAL_COMMIT" "$UMBRIEL_PORTAL_SHA256" \
-        "$temp_dir" "$jobs" -Dtests=false; then
-    record="$(umbriel_build_record)"
-    mkdir -p "${record%/*}" && printf '%s\n' "$UMBRIEL_COMMIT:$UMBRIEL_PORTAL_COMMIT" > "$record" && ok=true
-  fi
-  rm -rf "$temp_dir"
-  if ! $ok || ! umbriel_build_current; then
-    log_warning "Umbriel ${UMBRIEL_COMMIT:0:12} build failed"
-    return 1
-  fi
-  log_success "Umbriel ${UMBRIEL_COMMIT:0:12} and its portal installed in $UMBRIEL_PREFIX"
+build_gsr_source() {
+  SKIP_ALLDEPS="${SKIP_ALLDEPS:-false}" USE_ELEVATE="${USE_ELEVATE:-false}" inir_native_cli gsr-source build "$GSR_VERSION" "$GSR_COMMIT"
 }

@@ -127,14 +127,18 @@ Singleton {
     property string generatedWallpaperCategoryPath: `${Directories.stateUserPath}/generated/wallpaper/category.txt`
     property string cliphistDecode: FileUtils.trimFileProtocol(`/tmp/quickshell/media/cliphist`)
     property string screenshotTemp: "/tmp/quickshell/media/screenshot"
-    property string wallpaperSwitchScriptPath: `${Directories.scriptsPath}/colors/switchwall.sh`
+    readonly property string shellRootPath: FileUtils.trimFileProtocol(Quickshell.shellPath(""))
+    readonly property string colorsPath: `${shellRootPath}/defaults/colors`
+    readonly property string accelPath: Quickshell.env("INIR_ACCEL") || `${FileUtils.trimFileProtocol(genericData)}/inir/accel/current/inir-accel`
+    readonly property var wallpaperSwitchCommand: [accelPath, "switchwall-native", shellRootPath]
+    // Compatibility for already-installed Hub components; built-in callers use the native command.
+    readonly property string wallpaperSwitchScriptPath: `${scriptsPath}/lib/switchwall`
     property string defaultAiPrompts: Quickshell.shellPath("defaults/ai/prompts")
     property string userAiPrompts: FileUtils.trimFileProtocol(`${Directories.shellConfig}/ai/prompts`)
     property string userActions: FileUtils.trimFileProtocol(`${Directories.shellConfig}/actions`)
     property string aiChats: `${Directories.stateUserPath}/ai/chats`
-    property string aiTranslationScriptPath: `${Directories.scriptsPath}/ai/gemini-translate.sh`
-    property string recordScriptPath: `${Directories.scriptsPath}/videos/record.sh`
-    property string recorderPidsScriptPath: `${Directories.scriptsPath}/videos/recorder-pids.sh`
+    readonly property var recordCommand: [Directories.inir, "__record-gsr"]
+    readonly property var recorderPidsCommand: [Directories.inir, "__recorder-gsr-pids"]
 
     function shortHomePath(path: string): string {
         const cleaned = FileUtils.trimFileProtocol(path)

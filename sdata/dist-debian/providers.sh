@@ -289,19 +289,9 @@ ensure_rust_toolchain() {
 }
 
 filter_available_packages() {
-  local pkg_array_name="$1"
-  local -n pkgs="$pkg_array_name"
+  local -n pkgs="$1"
   local -a available=()
-  local pkg
-
-  for pkg in "${pkgs[@]}"; do
-    if apt_pkg_available "$pkg"; then
-      available+=("$pkg")
-    else
-      MISSING_REPO_PKGS+=("$pkg")
-    fi
-  done
-
+  inir_native_packages debian true available MISSING_REPO_PKGS "${pkgs[@]}" || return
   pkgs=("${available[@]}")
 }
 
@@ -1213,4 +1203,17 @@ fi
 
 ensure_danklinux_repo || log_warning "DankLinux repository unavailable: niri, Quickshell and xwayland-satellite will be built from source"
 log_repo_context
+}
+
+provider_gpu-screen-recorder() {
+  gsr_compatible && return 0
+  if apt_pkg_available gpu-screen-recorder-cli; then
+    sudo apt install $installflags gpu-screen-recorder-cli && gsr_compatible && return 0
+  fi
+  sudo apt install $installflags build-essential git meson ninja-build pkg-config libvulkan-dev \
+    libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libavfilter-dev \
+    libx11-dev libxcomposite-dev libxrandr-dev libxfixes-dev libxdamage-dev libpulse-dev \
+    libva-dev libdrm-dev libcap-dev libcap2-bin libwayland-dev libegl-dev \
+    libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev || return 1
+  build_gsr_source
 }

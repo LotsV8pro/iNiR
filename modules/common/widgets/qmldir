@@ -23,6 +23,8 @@ FadeLoader 1.0 FadeLoader.qml
 Favicon 1.0 Favicon.qml
 FloatingActionButton 1.0 FloatingActionButton.qml
 FocusedScrollMouseArea 1.0 FocusedScrollMouseArea.qml
+LightForm 1.0 ../glyph/LightForm.qml
+LitGlyph 1.0 ../glyph/LitGlyph.qml
 LiquidGlass 1.0 LiquidGlass.qml
 GlassBackground 1.0 GlassBackground.qml
 EffectiveWallpaperView 1.0 EffectiveWallpaperView.qml
@@ -34,7 +36,6 @@ Graph 1.0 Graph.qml
 GroupButton 1.0 GroupButton.qml
 IconToolbarButton 1.0 IconToolbarButton.qml
 KeyboardKey 1.0 KeyboardKey.qml
-LightDarkPreferenceButton 1.0 LightDarkPreferenceButton.qml
 LiveLayer 1.0 LiveLayer.qml
 MascotAnimation 1.0 MascotAnimation.qml
 MascotImage 1.0 MascotImage.qml
@@ -67,6 +68,7 @@ NotificationItem 1.0 NotificationItem.qml
 OrganicAudioBlob 1.0 OrganicAudioBlob.qml
 NotificationListView 1.0 NotificationListView.qml
 PagePlaceholder 1.0 PagePlaceholder.qml
+PosterShade 1.0 PosterShade.qml
 PaletteFade 1.0 PaletteFade.qml
 PanelSurface 1.0 PanelSurface.qml
 EditorialRule 1.0 EditorialRule.qml
@@ -101,6 +103,7 @@ StyledBlurEffect 1.0 StyledBlurEffect.qml
 StyledDropShadow 1.0 StyledDropShadow.qml
 StyledFlickable 1.0 StyledFlickable.qml
 StyledImage 1.0 StyledImage.qml
+CatalogImageSource 1.0 CatalogImageSource.qml
 StyledIndeterminateProgressBar 1.0 StyledIndeterminateProgressBar.qml
 StyledListView 1.0 StyledListView.qml
 StyledProgressBar 1.0 StyledProgressBar.qml
@@ -131,13 +134,16 @@ WindowDialogParagraph 1.0 WindowDialogParagraph.qml
 WindowDialog 1.0 WindowDialog.qml
 WindowDialogTitle 1.0 WindowDialogTitle.qml
 WindowRuleSketch 1.0 WindowRuleSketch.qml
-GlyphArt 1.0 GlyphArt.qml
-GlyphAtlas 1.0 GlyphAtlas.qml
-GlyphLookGrid 1.0 GlyphLookGrid.qml
-GlyphWord 1.0 GlyphWord.qml
-WallpaperGlyphs 1.0 WallpaperGlyphs.qml
+GlyphArt 1.0 ../glyph/GlyphArt.qml
+GlyphAtlas 1.0 ../glyph/GlyphAtlas.qml
+GlyphLookGrid 1.0 ../glyph/GlyphLookGrid.qml
+GlyphWord 1.0 ../glyph/GlyphWord.qml
+WallpaperGlyphs 1.0 ../glyph/WallpaperGlyphs.qml
 WallpaperCrossfader 1.0 WallpaperCrossfader.qml
 VideoCrossfader 1.0 VideoCrossfader.qml
+WallpaperVideoReplica 1.0 WallpaperVideoReplica.qml
+WallpaperVideoTransition 1.0 WallpaperVideoTransition.qml
+WallpaperMediaHandoff 1.0 WallpaperMediaHandoff.qml
 ZzzBurst 1.0 ZzzBurst.qml
 ZzzGhostMark 1.0 ZzzGhostMark.qml
 ZzzGlyphBadge 1.0 ZzzGlyphBadge.qml
@@ -168,6 +174,7 @@ FilePickerDialog 1.0 FilePickerDialog.qml
 FilePickerSheet 1.0 FilePickerSheet.qml
 ShellSheet 1.0 ShellSheet.qml
 SheetButton 1.0 SheetButton.qml
+SheetField 1.0 SheetField.qml
 ColorPickerDialog 1.0 ColorPickerDialog.qml
 ColorPickerSheet 1.0 ColorPickerSheet.qml
 ScreenColorPicker 1.0 ScreenColorPicker.qml

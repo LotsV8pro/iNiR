@@ -303,7 +303,7 @@ Singleton {
             category: "appearance",
             keywords: ["accent", "color", "tint", "hue"],
             execute: args => {
-                Quickshell.execDetached([Directories.wallpaperSwitchScriptPath, "--noswitch", "--color", ...(args !== '' ? [`${args}`] : [])])
+                Quickshell.execDetached([...Directories.wallpaperSwitchCommand, "--noswitch", "--color", ...(args !== '' ? [`${args}`] : [])])
             }
         },
         {
@@ -338,7 +338,7 @@ Singleton {
             category: "appearance",
             keywords: ["wallpaper", "random", "konachan"],
             execute: () => {
-                Quickshell.execDetached([Quickshell.shellPath("scripts/colors/random/random_konachan_wall.sh")])
+                Quickshell.execDetached([Directories.inir, "wallpaper", "random", "konachan"])
             }
         },
         {
@@ -463,9 +463,9 @@ Singleton {
             description: Translation.tr("Start or stop fullscreen recording with the configured audio profile"),
             icon: "videocam",
             category: "tools",
-            keywords: ["record", "screen", "video", "capture", "wf-recorder", "audio", "microphone", "mic"],
+            keywords: ["record", "screen", "video", "capture", "gpu-screen-recorder", "audio", "microphone", "mic"],
             execute: () => {
-                const args = ["bash", Directories.recordScriptPath]
+                const args = Directories.recordCommand.slice()
                 if (RecorderStatus.isRecording)
                     args.push("--stop")
                 else

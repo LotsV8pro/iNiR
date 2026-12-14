@@ -192,15 +192,31 @@ function actionRequests(ids, request, ctx) {
     if (!body || typeof body !== "object") return []
     const name = Object.keys(body)[0]
     const args = body[name] ?? {}
-    const win = id => (id === undefined || id === null) ? undefined : windowKey(ids, id) ?? undefined
+    const given = id => id !== undefined && id !== null
+    const win = id => given(id) ? ids.window.key[id]
+        ?? (typeof id === "string" && ids.window.num[id] !== undefined ? id : undefined) : undefined
+    const lost = id => given(id) && !win(id)
+    // Umbriel's window-focus alone can leave the compositor's focused output
+    // on the previous monitor. Select the target workspace first, then its
+    // window. Keep same-output and scratchpad focus on the native fast path.
+    const focus = (key, fromOutput) => {
+        const ref = ctx.rin ? null : ctx.windowWorkspaceRef?.(key)
+        const requests = ref?.output && ref.output !== fromOutput
+            ? [_a("workspace-switch", ref)] : []
+        return requests.concat([_a("window-focus", { window: key })])
+    }
     // Umbriel's workspace moves act on the focused window: focus the one asked for first, and give focus back
     // after a silent move.
     const onWindow = (id, requests, restore) => {
+        // An explicit identity that left the snapshot must not become an
+        // implicit action on whichever window happens to be focused.
+        if (lost(id)) return []
         const key = win(id)
         const focused = ctx.focusedWindowKey()
-        if (!key || key === focused) return requests
-        const before = [_a("window-focus", { window: key })]
-        const after = restore && focused ? [_a("window-focus", { window: focused })] : []
+        if (!key) return requests
+        const before = focus(key, ctx.currentOutput?.())
+        const after = restore && focused && focused !== key
+            ? focus(focused, ctx.windowWorkspaceRef?.(key)?.output ?? ctx.currentOutput?.()) : []
         return before.concat(requests, after)
     }
     switch (name) {
@@ -208,10 +224,10 @@ function actionRequests(ids, request, ctx) {
     case "MoveWindowToScratchpad": return onWindow(args.id, [_a("window-move-to-scratchpad", { scratchpad: args.scratchpad })], false)
     case "RestoreWindowFromScratchpad": return onWindow(args.id, [_a("window-restore-from-scratchpad", { scratchpad: args.scratchpad })], false)
     case "ToggleScratchpad": return [_a("scratchpad-toggle", { scratchpad: args.scratchpad })]
-    case "FocusWindow": return [_a("window-focus", { window: win(args.id) })]
-    case "CloseWindow": return [_a("window-close", { window: win(args.id) })]
-    case "MinimizeWindow": return ctx.rin ? [_a("window-minimize", { window: win(args.id) })] : []
-    case "ToggleWindowFloating": return [_a("window-toggle-floating", { window: win(args.id) })]
+    case "FocusWindow": return win(args.id) ? focus(win(args.id), ctx.currentOutput?.()) : []
+    case "CloseWindow": return lost(args.id) ? [] : [_a("window-close", { window: win(args.id) })]
+    case "MinimizeWindow": return ctx.rin && !lost(args.id) ? [_a("window-minimize", { window: win(args.id) })] : []
+    case "ToggleWindowFloating": return lost(args.id) ? [] : [_a("window-toggle-floating", { window: win(args.id) })]
     case "FullscreenWindow": return onWindow(args.id, [_a("window-toggle-fullscreen")], false)
     case "FocusWorkspace": {
         const ref = _ws(ctx, args.reference)
@@ -227,7 +243,9 @@ function actionRequests(ids, request, ctx) {
         const ref = _ws(ctx, args.reference)
         return ref ? [_a("column-move-to-workspace", ref)] : []
     }
-    case "MoveWindowToMonitor": return args.output ? [_a("workspace-switch", { workspace: 1, output: args.output })] : []
+    // Switching to workspace 1 on an output does not move a window there.
+    // No direct arbitrary-monitor move with this identity is supported.
+    case "MoveWindowToMonitor": return []
     case "ToggleOverview": return [_a("overview-toggle")]
     case "OpenOverview": return [_a("overview-open")]
     case "CloseOverview": return [_a("overview-close")]

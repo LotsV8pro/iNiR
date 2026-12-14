@@ -33,6 +33,41 @@ MouseArea {
     readonly property string currentSelectionTarget: Wallpapers.currentSelectionTarget()
     readonly property string currentSelectionPath: Wallpapers.currentWallpaperPathForTarget(currentSelectionTarget, selectedMonitor)
 
+    // "" browses folders; a provider id browses that online source in the same grid.
+    property string source: ""
+    readonly property bool online: root.source.length > 0
+    readonly property bool onlineEnabled: Config.options?.wallhaven?.enable ?? true
+    readonly property var sourceIcons: ({ "wallhaven": "travel_explore", "commons": "photo_library", "konachan": "brush", "yandere": "brush" })
+    // The sources picked in Settings (`wallhaven.sources`), plus one that `browse` opened outside them.
+    readonly property var listedSources: Wallhaven.wallpaperProviderIds.filter(id => Wallhaven.pickedProviderIds.includes(id) || id === root.source)
+    function sourceRows(ids: var, heading: string): var {
+        if (ids.length === 0)
+            return []
+        return [{ icon: "", name: heading }].concat(ids.map(id => ({
+            icon: Wallhaven.isLive(id) ? "motion_photos_on" : (root.sourceIcons[id] ?? "image"),
+            name: Wallhaven.providerName(id), provider: id
+        })))
+    }
+    readonly property var onlineSources: !root.onlineEnabled ? []
+        : root.sourceRows(root.listedSources.filter(id => !Wallhaven.isLive(id)), Translation.tr("Online"))
+            .concat(root.sourceRows(root.listedSources.filter(id => Wallhaven.isLive(id)), Translation.tr("Live")))
+    // `inir wallpaperSelector browse <source>` opens the grid on that source.
+    function takeRequestedSource(): void {
+        const asked = GlobalStates.wallpaperSelectorSource
+        if (asked.length === 0)
+            return
+        const provider = asked === "live" ? "motionbgs" : asked
+        if (asked === "library" || asked === "favorites")
+            root.source = ""
+        else if (root.onlineEnabled && Wallhaven.wallpaperProviderIds.includes(provider))
+            root.source = provider
+        const query = GlobalStates.wallpaperSelectorQuery ?? ""
+        if (root.online && query.length > 0 && !/^[~\/]/.test(query))
+            filterField.text = query
+        GlobalStates.wallpaperSelectorSource = ""
+    }
+    onSourceChanged: filterField.text = ""
+
     function syncDirectoryToCurrentSelection() {
         const currentPath = FileUtils.trimFileProtocol(String(root.currentSelectionPath ?? ""))
         const currentDir = FileUtils.parentDirectory(currentPath)
@@ -59,6 +94,7 @@ MouseArea {
             Wallpapers.searchQuery = ""
             root.syncDirectoryToCurrentSelection()
             root.updateThumbnails()
+            root.takeRequestedSource()
         })
     }
 
@@ -172,19 +208,19 @@ MouseArea {
             Wallpapers.navigateForward();
             event.accepted = true;
         } else if (event.key === Qt.Key_Left) {
-            grid.moveSelection(-1);
+            (root.online ? onlineGridLoader.item : grid)?.moveSelection(-1);
             event.accepted = true;
         } else if (event.key === Qt.Key_Right) {
-            grid.moveSelection(1);
+            (root.online ? onlineGridLoader.item : grid)?.moveSelection(1);
             event.accepted = true;
         } else if (event.key === Qt.Key_Up) {
-            grid.moveSelection(-grid.columns);
+            (root.online ? onlineGridLoader.item : grid)?.moveSelection(-root.columns);
             event.accepted = true;
         } else if (event.key === Qt.Key_Down) {
-            grid.moveSelection(grid.columns);
+            (root.online ? onlineGridLoader.item : grid)?.moveSelection(root.columns);
             event.accepted = true;
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            grid.activateCurrent();
+            (root.online ? onlineGridLoader.item : grid)?.activateCurrent();
             event.accepted = true;
         } else if (event.key === Qt.Key_Backspace) {
             if (filterField.text.length > 0) {
@@ -350,7 +386,7 @@ MouseArea {
                         // Quick dirs
                         Layout.fillHeight: true
                         Layout.margins: 4
-                        implicitWidth: root.editorial ? 160 : 140
+                        implicitWidth: root.editorial ? 176 : 168
                         clip: true
                         model: [
                             { icon: "home", name: "Home", path: Directories.home }, 
@@ -361,17 +397,28 @@ MouseArea {
                             { icon: "", name: "---", path: "INTENTIONALLY_INVALID_DIR" }, 
                             { icon: "wallpaper", name: "Wallpapers", path: `${Directories.pictures}/Wallpapers` }, 
                             ...((Config.options?.policies?.weeb ?? 0) === 1 ? [{ icon: "favorite", name: "Homework", path: `${Directories.pictures}/homework` }] : []),
+                            ...root.onlineSources
                         ]
                         delegate: RippleButton {
                             id: quickDirButton
                             required property var modelData
+                            // "Online" and "Live" name the sources under them: words, not a dead button.
+                            readonly property bool heading: modelData.icon.length === 0 && modelData.name !== "---"
                             anchors {
                                 left: parent.left
                                 right: parent.right
                             }
-                            onClicked: Wallpapers.setDirectory(quickDirButton.modelData.path)
+                            onClicked: {
+                                if (quickDirButton.modelData.provider) {
+                                    root.source = quickDirButton.modelData.provider
+                                    return
+                                }
+                                root.source = ""
+                                Wallpapers.setDirectory(quickDirButton.modelData.path)
+                            }
                             enabled: modelData.icon.length > 0
-                            toggled: Wallpapers.directory === Qt.resolvedUrl(modelData.path)
+                            toggled: modelData.provider ? root.source === modelData.provider
+                                : (!root.online && modelData.path !== undefined && Wallpapers.directory === Qt.resolvedUrl(modelData.path))
                             colBackgroundToggled: Appearance.zzzEverywhere ? Appearance.zzz.sticker
                                 : root.editorial ? Appearance.editorial.field
                                 : Appearance.colors.colSecondaryContainer
@@ -382,12 +429,14 @@ MouseArea {
                             buttonRadius: Appearance.zzzEverywhere ? Appearance.zzz.controlRadius
                                 : root.editorial ? Appearance.rounding.small
                                 : height / 2
-                            implicitHeight: 38
+                            implicitHeight: heading ? 30 : 38
+                            opacity: heading || enabled ? 1 : 0.4
 
                             contentItem: RowLayout {
                                 MaterialSymbol {
+                                    visible: !quickDirButton.heading
                                     color: quickDirButton.toggled
-                                        ? (Appearance.zzzEverywhere ? Appearance.zzz.onSticker
+                                        ? (Appearance.zzzEverywhere ? Appearance.zzz.inkOnSticker
                                             : root.editorial ? Appearance.editorial.fieldInk
                                             : Appearance.colors.colOnSecondaryContainer)
                                         : (Appearance.zzzEverywhere ? Appearance.zzz.ink
@@ -402,13 +451,16 @@ MouseArea {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignLeft
                                     color: quickDirButton.toggled
-                                        ? (Appearance.zzzEverywhere ? Appearance.zzz.onSticker
+                                        ? (Appearance.zzzEverywhere ? Appearance.zzz.inkOnSticker
                                             : root.editorial ? Appearance.editorial.fieldInk
                                             : Appearance.colors.colOnSecondaryContainer)
                                         : (Appearance.zzzEverywhere ? Appearance.zzz.ink
                                             : root.editorial ? Appearance.editorial.ink
                                             : Appearance.colors.colOnLayer1)
                                     text: quickDirButton.modelData.name
+                                    font.pixelSize: quickDirButton.heading ? Appearance.font.pixelSize.smaller : Appearance.font.pixelSize.small
+                                    elide: Text.ElideRight
+                                    opacity: quickDirButton.heading ? 0.72 : 1
                                 }
                             }
                         }
@@ -423,6 +475,7 @@ MouseArea {
 
                 AddressBar {
                     id: addressBar
+                    visible: !root.online
                     Layout.margins: 4
                     Layout.fillWidth: true
                     Layout.fillHeight: false
@@ -516,9 +569,24 @@ MouseArea {
                         anchors.fill: indeterminateProgressBar
                     }
 
+                    Loader {
+                        id: onlineGridLoader
+                        anchors.fill: parent
+                        active: root.online
+                        sourceComponent: WallpaperOnlineGrid {
+                            provider: root.source
+                            query: filterField.text
+                            columns: root.columns
+                            cellAspectRatio: root.previewCellAspectRatio
+                            bottomInset: extraOptions.implicitHeight
+                            shown: GlobalStates.wallpaperSelectorOpen
+                            onLanded: path => root.selectWallpaperPath(path)
+                        }
+                    }
+
                     GridView {
                         id: grid
-                        visible: Wallpapers.folderModel.count > 0
+                        visible: !root.online && Wallpapers.folderModel.count > 0
 
                         readonly property int columns: root.columns
                         readonly property int rows: Math.max(1, Math.ceil(count / columns))
@@ -637,6 +705,14 @@ MouseArea {
 
                         IconToolbarButton {
                             implicitWidth: height
+                            text: "travel_explore"
+                            visible: Config.options?.wallhaven?.enable ?? true
+                            onClicked: Wallhaven.openBrowser(Wallhaven.wallpaperProviderIds.includes(root.source) ? root.source : "wallhaven",
+                                "", root.selectedMonitor, root.currentSelectionTarget)
+                            StyledToolTip { text: Translation.tr("Online wallpapers") }
+                        }
+                        IconToolbarButton {
+                            implicitWidth: height
                             onClicked: root.openWallpaperLauncher("")
                             altAction: () => root.openWallpaperLauncher("animated")
                             text: "wallpaper_slideshow"
@@ -664,6 +740,7 @@ MouseArea {
 
                         IconToolbarButton {
                             implicitWidth: height
+                            visible: !root.online
                             onClicked: {
                                 Wallpapers.randomFromCurrentFolder(root.useDarkMode);
                             }
@@ -697,7 +774,8 @@ MouseArea {
 
                         ToolbarTextField {
                             id: filterField
-                            placeholderText: focus ? Translation.tr("Search wallpapers") : Translation.tr("Hit \"/\" to search")
+                            placeholderText: root.online ? Translation.tr("Search %1").arg(Wallhaven.providerName(root.source))
+                                : focus ? Translation.tr("Search wallpapers") : Translation.tr("Hit \"/\" to search")
 
                             // Style
                             clip: true
@@ -705,7 +783,8 @@ MouseArea {
 
                             // Search
                             onTextChanged: {
-                                Wallpapers.searchQuery = text;
+                                if (!root.online)
+                                    Wallpapers.searchQuery = text;
                             }
 
                             Keys.onPressed: event => {
@@ -716,12 +795,12 @@ MouseArea {
                                 else if (text.length !== 0) {
                                     // No filtering, just navigate grid
                                     if (event.key === Qt.Key_Down) {
-                                        grid.moveSelection(grid.columns);
+                                        (root.online ? onlineGridLoader.item : grid)?.moveSelection(root.columns);
                                         event.accepted = true;
                                         return;
                                     }
                                     if (event.key === Qt.Key_Up) {
-                                        grid.moveSelection(-grid.columns);
+                                        (root.online ? onlineGridLoader.item : grid)?.moveSelection(-root.columns);
                                         event.accepted = true;
                                         return;
                                     }
@@ -767,11 +846,20 @@ MouseArea {
                 Qt.callLater(() => {
                     root.syncDirectoryToCurrentSelection()
                     root.updateThumbnails()
+                    root.takeRequestedSource()
                 })
                 if (monitorIsFocused) {
                     filterField.forceActiveFocus();
                 }
             }
+        }
+    }
+
+    Connections {
+        target: GlobalStates
+        function onWallpaperSelectorSourceChanged() {
+            if (GlobalStates.wallpaperSelectorOpen)
+                root.takeRequestedSource()
         }
     }
 

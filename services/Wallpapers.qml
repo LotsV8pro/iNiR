@@ -10,12 +10,19 @@ import Qt.labs.folderlistmodel
 import Quickshell
 import Quickshell.Io
 import "root:"
-import "root:modules/common/functions/md5.js" as MD5
+import "../modules/common/functions/WallpaperTransitions.js" as TransitionPolicy
 
 Singleton {
     id: root
 
     signal wallpaperBlurTransitionRequested(var targetMonitors, int durationMs)
+    readonly property string transitionType: Config.options?.background?.transition?.type ?? "crossfade"
+    readonly property int configuredTransitionDuration: Config.options?.background?.transition?.duration ?? 0
+    readonly property bool transitionEnabled: (Config.options?.background?.transition?.enable ?? true)
+        && Appearance.animationsEnabled && transitionType !== "none" && !root.glyphs
+    readonly property bool studioTransition: TransitionPolicy.isStudio(transitionType) || transitionType === "shaderRandom"
+    readonly property int transitionBaseMs: TransitionPolicy.duration(transitionType, configuredTransitionDuration)
+    readonly property int transitionMs: transitionEnabled ? Appearance.calcEffectiveDuration(transitionBaseMs) : 0
 
     readonly property bool _debugWallpaperUrls: (Quickshell.env("INIR_DEBUG_WALLPAPER_URLS") ?? "") === "1"
 
@@ -43,9 +50,40 @@ Singleton {
     // the other is a no-op. Crucially this only supplies a path; it never
     // suppresses externalMainWallpaperEligible, so the engine that renders
     // while browsing is the same one that renders after applying.
+    // Keep arrow repeats on the cards. A decoder is more expensive to
+    // start than an image load, especially when Glyph needs a derivative.
+    function pickerDelayFor(path: string): int {
+        if (!path) return root.pickerPreviewDelay
+        const video = root.isVideoFile(path)
+        return video ? (root.glyphs ? 1200 : 1000) : /\.(gif|apng)$/i.test(path) ? 1000 : root.pickerPreviewDelay
+    }
+    readonly property int pickerPreviewDelay: 800 // earlier Hub galleries
+    property double _lastPreviewAt: 0
+    property int _previewBudget: 0
+    function previewDuration(path: string, normal: int): int {
+        // Cinematic shaders and manual timing keep their full duration.
+        // Glyph owns its reveal; only its underlying media blend and rapid
+        // navigation through ordinary effects may be shortened.
+        if (!root.internalPreviewActive || !root._previewMatchesPath(path)
+                || root.configuredTransitionDuration > 0 || root._previewBudget <= 0
+                || (!root.glyphs && TransitionPolicy.isShader(root.transitionType))) return normal
+        return Math.min(normal, root._previewBudget)
+    }
+    function previewConfiguredDuration(path: string): int {
+        const preview = root.previewDuration(path, root.transitionBaseMs)
+        // Preserve automatic timing until the actual random shader is chosen.
+        return preview === root.transitionBaseMs ? root.configuredTransitionDuration : preview
+    }
+    function _previewMatchesPath(path: string): bool {
+        return root.internalPreviewPath === FileUtils.trimFileProtocol(path)
+    }
     property string internalPreviewPath: ""
     property string internalPreviewMonitor: ""
     readonly property bool internalPreviewActive: internalPreviewPath.length > 0
+    onInternalPreviewPathChanged: {
+        if (root._debugWallpaperUrls)
+            console.log("[Wallpapers] desktop preview:", root.internalPreviewPath || "(cleared)")
+    }
 
     function previewWallpaper(path: string, monitorName = ""): void {
         const normalizedPath = FileUtils.trimFileProtocol(String(path ?? ""))
@@ -54,6 +92,14 @@ Singleton {
             return
         }
 
+        if (root._previewMatches(normalizedPath, monitorName)) return
+        const now = Date.now()
+        const moving = root.isVideoFile(normalizedPath) || /\.(gif|apng)$/i.test(normalizedPath)
+        const spacing = root._lastPreviewAt > 0 ? now - root._lastPreviewAt : 2000
+        const cap = root.glyphs ? 360 : moving ? 560 : 620
+        root._previewBudget = root.glyphs || (root._lastPreviewAt > 0 && spacing < 1200)
+            ? Math.round(Math.min(cap, Math.max(moving ? 300 : 220, spacing * 0.76))) : 0
+        root._lastPreviewAt = now
         root.internalPreviewMonitor = String(monitorName ?? "")
         root.internalPreviewPath = normalizedPath
         // Internal shader previews are owned completely by the in-shell
@@ -92,6 +138,8 @@ Singleton {
     }
 
     function _clearInternalPreview(): void {
+        root._lastPreviewAt = 0
+        root._previewBudget = 0
         root.internalPreviewPath = ""
         root.internalPreviewMonitor = ""
     }
@@ -211,7 +259,7 @@ Singleton {
                 return
             }
             backdropShadowSyncProcess.command = [
-                Quickshell.shellPath("scripts/lib/accel-run"),
+                Directories.accelPath,
                 "niri-config",
                 "sync-backdrop-overview-shadow",
                 root.backdropOnlyShadowOverrideWanted ? "on" : "off"
@@ -310,15 +358,21 @@ Singleton {
                 restart()
                 return
             }
-            _pictureCheckProc.exec(["sh", "-c", 'for p; do [ -s "$p" ] || printf "%s\\n" "$p"; done', "sh"].concat(root.shownPictures))
+            _pictureCheckProc.paths = Array.from(root.shownPictures)
+            _pictureCheckProc.exec([Directories.accelPath, "wallpaper-paths", "missing"].concat(_pictureCheckProc.paths))
         }
     }
 
     Process {
         id: _pictureCheckProc
+        property var paths: []
         stdout: StdioCollector { id: _pictureCheckOut }
-        onExited: {
-            const gone = String(_pictureCheckOut.text ?? "").split("\n").filter(path => path.length > 0)
+        onExited: code => {
+            if (code !== 0) return
+            let gone
+            try { gone = JSON.parse(_pictureCheckOut.text) } catch (e) { return }
+            if (!Array.isArray(gone)) return
+            gone = gone.filter(path => root.shownPictures.includes(path))
             const changed = Object.keys(root._changedPictures).filter(path => !gone.includes(path))
             root._changedPictures = ({})
             changed.forEach(path => root.refreshFile(path))
@@ -359,10 +413,8 @@ Singleton {
         }
         if (is(root._mainWallpaperPathSetting) && !_replacementProc.running) {
             _replacementProc.path = path
-            _replacementProc.exec(["sh", "-c",
-                'for d; do find "$d" -maxdepth 1 -type f \\( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \\) '
-                + '2>/dev/null | sort | head -n 1 | grep . && exit 0; done; exit 1',
-                "sh", FileUtils.trimFileProtocol(Directories.wallpapersPath),
+            _replacementProc.exec([Directories.accelPath, "wallpaper-paths", "first",
+                FileUtils.trimFileProtocol(Directories.wallpapersPath),
                 FileUtils.trimFileProtocol(Directories.assetsPath) + "/wallpapers"])
         }
     }
@@ -374,8 +426,11 @@ Singleton {
         id: _replacementProc
         property string path: ""
         stdout: StdioCollector { id: _replacementOut }
-        onExited: {
-            const replacement = String(_replacementOut.text ?? "").trim()
+        onExited: code => {
+            if (code !== 0) return
+            let replacement
+            try { replacement = JSON.parse(_replacementOut.text) } catch (e) { return }
+            if (typeof replacement !== "string") return
             if (replacement.length > 0 && FileUtils.trimFileProtocol(root._mainWallpaperPathSetting) === _replacementProc.path)
                 root.apply(replacement)
         }
@@ -450,6 +505,20 @@ Singleton {
     // The wallpaper is drawn as glyphs: the shell draws the picture itself, since the effect reads it.
     readonly property bool glyphs: Config.options?.background?.effects?.glyphs?.enable ?? false
     // One visible wallpaper publishes its phase and scene geometry per output. Render targets stay in their own windows.
+    // The desktop owns playback. Secondary surfaces on that output can read
+    // its native decoded frames instead of opening another decoder.
+    property var videoSources: ({})
+    function publishVideoSource(output: string, owner: Item): void {
+        if (!output || videoSources[output] === owner) return
+        videoSources = Object.assign({}, videoSources, { [output]: owner })
+    }
+    function clearVideoSource(output: string, owner: Item): void {
+        if (videoSources[output] !== owner) return
+        const next = Object.assign({}, videoSources)
+        delete next[output]
+        videoSources = next
+    }
+
     property var glyphPhases: ({})
     function publishGlyphPhase(output: string, owner: Item, path: string, subject: string, clock: real,
             grow: real, moving: bool, scene: rect, frameChanged: bool): void {
@@ -460,7 +529,10 @@ Singleton {
             && previous.scene.x === scene.x && previous.scene.y === scene.y
             && previous.scene.width === scene.width && previous.scene.height === scene.height) return
         const next = Object.assign({}, root.glyphPhases)
-        next[output] = { owner: owner, path: path, subject: subject, clock: clock, grow: grow, moving: moving, scene: scene }
+        // Replicas need a new source sample only on a media frame, not on
+        // changes to the clock, intro, or scene geometry.
+        const frame = (previous?.frame ?? 0) + (frameChanged || previous?.owner !== owner || previous?.path !== path ? 1 : 0)
+        next[output] = { owner: owner, path: path, subject: subject, clock: clock, grow: grow, moving: moving, scene: scene, frame: frame }
         root.glyphPhases = next
     }
     function clearGlyphPhase(output: string, owner: Item): void {
@@ -523,18 +595,23 @@ Singleton {
         const clean = FileUtils.trimFileProtocol(String(path ?? ""))
         if (!clean) return
         delete root._ffFailed[clean]
+        for (const size of ["normal", "large", "x-large", "xx-large"])
+            delete root._failedThumbnailOutputs[root.getExpectedThumbnailPath(clean, size)]
         if (root.unreadablePictures[clean]) {
             const readable = Object.assign({}, root.unreadablePictures)
             delete readable[clean]
             root.unreadablePictures = readable
         }
+        root.fileRevisions = root._countUp(root.fileRevisions, clean)
         if (root.needsStill(clean)) {
             root.ensureVideoFirstFrame(clean, true)
+            const failures = Object.assign({}, root._videoPlaybackFailures)
+            Object.keys(failures).filter(key => key.startsWith(clean + "@")).forEach(key => delete failures[key])
+            root._videoPlaybackFailures = failures
             const copies = Object.assign({}, root.videoPlaybackCopies)
             Object.keys(copies).filter(key => key.startsWith(clean + "@")).forEach(key => delete copies[key])
             root.videoPlaybackCopies = copies
         }
-        root.fileRevisions = root._countUp(root.fileRevisions, clean)
     }
 
     onEffectiveWallpaperUrlChanged: {
@@ -557,105 +634,23 @@ Singleton {
     // Whether a live wallpaper may animate on an output: "never" pauses nothing,
     // "fullscreen" pauses behind a fullscreen window, "covered" also once tiled windows span the output.
     readonly property string videoPauseMode: Config.options?.background?.videoPause ?? "covered"
+    readonly property bool jayGeometryDemand: CompositorService.isJay && root.videoPauseMode === "covered"
+        && (Config.options?.background?.enableAnimation ?? true) && Quickshell.screens.some(screen => {
+            const path = root.currentMainWallpaperPath(screen.name)
+            return root.isVideoFile(path) || path.toLowerCase().endsWith(".gif")
+        })
+    onJayGeometryDemandChanged: CompositorService.setJayGeometryConsumer("wallpaper", root.jayGeometryDemand)
     function videoMotionAllowedOn(outputName: string): bool {
         if (root.videoPauseMode === "never") return true
         const output = String(outputName ?? "")
         if (output.length > 0 ? GameMode.hasFullscreenOnOutput(output) : GameMode.hasVisibleFullscreenWindow) return false
-        return root.videoPauseMode !== "covered" || !(CompositorService.isNiri && output.length > 0 && NiriService.activeWorkspaceCovers(output))
-    }
-
-    // ── Moving seed ──────────────────────────────────────────────────────
-    // The widget palette seeds from the mean colour of the wallpaper, and for a video that colour comes from the
-    // still cached beside it, which is the clip's first frame: the hue under the widgets never moved with it. The
-    // background says where the clip is playing; a one-pixel read of that frame every 20 s is what the palette seeds
-    // from instead. Cheap on purpose: 1x1, no audio, one seek.
-    property var videoSeeds: ({})      // output -> { path, colour }
-    property var _videoPositions: ({}) // output -> { at, ms }; a plain map, no binding should wake for it
-    property var _seedQueue: []
-    property var _seedQueued: ({})
-    property bool _seedBusy: false
-
-    function noteVideoPosition(output: string, ms: real): void {
-        const name = String(output ?? "")
-        if (name.length === 0 || !(ms > 0)) return
-        root._videoPositions[name] = { at: Date.now(), ms: ms }
-    }
-
-    // The hue a playing clip shows on this output, empty when it shows a picture or has not been read yet.
-    function movingSeed(output: string): string {
-        const entry = root.videoSeeds[output]
-        if (!entry || entry.path !== root.desktopWallpaperPath(output)) return ""
-        return String(entry.colour)
-    }
-
-    function _queueVideoSeeds(): void {
-        const now = Date.now()
-        for (const output of Object.keys(root._videoPositions)) {
-            const seen = root._videoPositions[output]
-            // A clip that stopped reporting is paused, covered or gone; its last colour still describes what is drawn.
-            if (!seen || now - seen.at > 120000) continue
-            const path = root.desktopWallpaperPath(output)
-            if (!root.isVideoFile(path)) continue
-            if (root._seedQueued[output] === path) continue
-            root._seedQueued[output] = path
-            root._seedQueue.push({ output: output, path: path, ms: seen.ms })
-        }
-        if (!root._seedBusy && root._seedQueue.length > 0) root._startVideoSeed()
-    }
-
-    function _startVideoSeed(): void {
-        const job = root._seedQueue.shift()
-        if (!job) {
-            root._seedBusy = false
-            return
-        }
-        root._seedBusy = true
-        seedProc._job = job
-        seedProc.command = ["sh", "-c",
-            'ffmpeg -hide_banner -loglevel error -ss "$2" -an -i "$1" -frames:v 1 '
-            + '-vf scale=1:1:flags=area,format=rgb24 -f rawvideo - | od -An -tu1',
-            "sh", job.path, (job.ms / 1000).toFixed(2)]
-        seedProc.running = true
-    }
-
-    function _storeVideoSeed(job: var, text: string): void {
-        if (!job || job.path !== root.desktopWallpaperPath(job.output)) return
-        const parts = String(text ?? "").trim().split(/\s+/)
-        if (parts.length < 3) return
-        // Steps of 8: a channel moving by a unit is not a new hue, and a new hue rebuilds every widget's colours.
-        const channel = value => Math.round(Math.max(0, Math.min(255, Number(value) || 0)) / 8) * 8 / 255
-        const copy = Object.assign({}, root.videoSeeds)
-        copy[job.output] = { path: job.path, colour: Qt.rgba(channel(parts[0]), channel(parts[1]), channel(parts[2]), 1) }
-        root.videoSeeds = copy
-    }
-
-    Timer {
-        interval: 20000
-        repeat: true
-        running: true
-        onTriggered: root._queueVideoSeeds()
-    }
-
-    Process {
-        id: seedProc
-        property var _job: null
-        // od prints the three bytes as decimal text, one line per read.
-        stdout: SplitParser {
-            onRead: data => root._storeVideoSeed(seedProc._job, data)
-        }
-        onExited: (exitCode) => {
-            if (seedProc._job) delete root._seedQueued[seedProc._job.output]
-            seedProc._job = null
-            root._seedBusy = false
-            if (root._seedQueue.length > 0) root._startVideoSeed()
-        }
+        return root.videoPauseMode !== "covered" || !(output.length > 0 && CompositorService.activeWorkspaceCovers(output))
     }
 
     // ── Video first-frame system ──────────────────────────────────────────
     // Generates and caches first-frame JPGs for video wallpapers
     readonly property string _videoThumbDir: {
-        const xdgCache = Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")
-        return xdgCache + "/quickshell/video_thumbnails"
+        return Directories.genericCachePath + "/quickshell/video_thumbnails"
     }
 
     property var videoFirstFrames: ({})
@@ -676,7 +671,7 @@ Singleton {
     // The one still a video has, wherever it shows: switchwall writes the same file for theming.
     function videoFramePath(videoPath: string): string {
         const clean = FileUtils.trimFileProtocol(String(videoPath ?? ""))
-        return clean ? root._videoThumbDir + "/" + MD5.hash(clean) + ".jpg" : ""
+        return clean ? root._videoThumbDir + "/" + Qt.md5(clean) + ".jpg" : ""
     }
 
     function ensureVideoFirstFrame(videoPath: string, replace = false) {
@@ -693,6 +688,14 @@ Singleton {
         if (!_ffGenProc.running) _processNextFF()
     }
 
+    // A cache check may reject a JPEG already known to the session. Queue
+    // one replacement, but never retry a failed or running decode each tick.
+    function ensureVideoThumbnail(videoPath: string): void {
+        if (!videoPath || root._ffPending[videoPath] || root._ffFailed[videoPath]) return
+        if (root.videoFirstFrames[videoPath]) root.refreshFile(videoPath)
+        else root.ensureVideoFirstFrame(videoPath)
+    }
+
     function _cacheFirstFrame(videoPath: string, imagePath: string) {
         const copy = Object.assign({}, root.videoFirstFrames)
         copy[videoPath] = imagePath
@@ -707,21 +710,13 @@ Singleton {
     property var _ffFailed: ({})
 
     function _processNextFF() {
-        if (root._ffQueue.length === 0) return
+        if (_ffGenProc.running || root._ffQueue.length === 0) return
         const item = root._ffQueue.shift()
         _ffGenProc._videoPath = item.videoPath
         _ffGenProc._outputPath = item.outputPath
-        // Wallpaper loops usually fade in from black, so frame 0 gives this file a nearly black
-        // palette, and this frame is what theming quantizes: pick a representative one.
-        _ffGenProc.command = ["sh", "-c",
-            'src=$1 out=$2 tmp=$2.part.jpg; [ "$3" != 1 ] && [ -s "$out" ] && [ "$out" -nt "$src" ] && exit 0; '
-            + '[ -s "$src" ] || exit 2; mkdir -p "$(dirname "$out")" || exit 1; '
-            + 'if [ "$4" = 1 ]; then timeout 20 ffmpeg -nostdin -hide_banner -loglevel error -y -ss 1 -i "$src" -vf thumbnail=n=30 -frames:v 1 -update 1 -q:v 2 "$tmp"; '
-            + '[ -s "$tmp" ] || timeout 20 ffmpeg -nostdin -hide_banner -loglevel error -y -i "$src" -frames:v 1 -update 1 -q:v 2 "$tmp"; '
-            + 'else timeout 20 magick "$src[0]" -quality 95 "$tmp" 2>/dev/null; '
-            + '[ -s "$tmp" ] || timeout 20 ffmpeg -nostdin -hide_banner -loglevel error -y -i "$src" -frames:v 1 -update 1 -q:v 2 "$tmp"; fi; '
-            + '[ -s "$tmp" ] && mv -f "$tmp" "$out" && exit 0; rm -f "$tmp"; exit 1',
-            "sh", item.videoPath, item.outputPath, item.replace ? "1" : "0", root.isVideoFile(item.videoPath) ? "1" : "0"]
+        _ffGenProc.command = [Directories.accelPath, "video-still-native"]
+            .concat(item.replace ? ["--again"] : [])
+            .concat([item.videoPath, item.outputPath])
         _ffGenProc.running = true
     }
 
@@ -760,31 +755,92 @@ Singleton {
     // A reader that samples it at its own pace (glyphs, 15 a second) asks for that rate: every frame
     // decoded beyond it was a frame uploaded and a window redrawn for nothing.
     readonly property string _videoPlaybackDir: {
-        const xdgCache = Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")
-        return xdgCache + "/quickshell/video_playback"
+        return Directories.genericCachePath + "/quickshell/video_playback"
     }
     readonly property var _videoPlaybackHeights: [360, 540, 720, 1080, 1440, 2160]
     // key -> "" while checking, "building" while the copy is made, the path to play, or "original"
     property var videoPlaybackCopies: ({})
     property var _videoPlaybackQueue: []
     property var _videoCheckQueue: []
+    // One requested recipe per live player, shared by all equivalent players.
+    // Only pending work has a consumer lifetime; complete on-disk copies keep
+    // their normal cache lifetime.
+    readonly property var _videoPlaybackDemand: new Map()
 
-    function videoPlaybackPath(path: string, height: int, fps = 0): string {
+    function videoPlaybackRequest(path: string, height: int, fps = 0, glyph = false): var {
         const clean = FileUtils.trimFileProtocol(String(path ?? ""))
-        if (!clean || !root.isVideoFile(clean) || height <= 0) return clean
+        if (!clean || !root.isVideoFile(clean) || height <= 0) return null
         const tier = root._videoPlaybackHeights.find(h => h >= height) ?? 0
-        if (!tier) return clean
-        const rate = fps > 0 ? fps : 30
-        const key = clean + "@" + tier + "@" + rate
-        const state = root.videoPlaybackCopies[key]
-        if (state === undefined) {
-            // Recording the request writes videoPlaybackCopies, which the calling binding just read.
-            Qt.callLater(root._requestVideoPlaybackCopy, clean, tier, rate)
-            return ""
-        }
-        if (state === "") return ""
-        if (state === "building" || state === "original") return clean
+        if (!tier) return null
+        const rate = fps > 0 ? fps : tier <= 540 ? 30 : 0
+        return root._videoPlaybackJob(clean, tier, rate, glyph)
+    }
+
+    function videoPlaybackPath(path: string, height: int, fps = 0, glyph = false): string {
+        const clean = FileUtils.trimFileProtocol(String(path ?? ""))
+        const job = root.videoPlaybackRequest(clean, height, fps, glyph)
+        if (!job) return clean
+        const state = root.videoPlaybackCopies[job.key]
+        if (state === undefined || state === "") return ""
+        if (state === "building") return glyph ? "" : clean
+        if (state === "original") return clean
         return state
+    }
+
+    function _sameVideoJob(a: var, b: var): bool {
+        return !!a && !!b && a.key === b.key && a.revision === b.revision
+    }
+
+    function _videoJobNeeded(job: var): bool {
+        for (const wanted of root._videoPlaybackDemand.values())
+            if (root._sameVideoJob(wanted, job)) return true
+        return false
+    }
+
+    function _discardVideoJob(job: var): void {
+        if (!root._videoJobCurrent(job) || root._videoJobNeeded(job)
+            || root._sameVideoJob(_videoCheckProc.job, job) || root._sameVideoJob(_videoPlaybackProc.job, job)) return
+        const state = root.videoPlaybackCopies[job.key]
+        if (state !== "" && state !== "building") return
+        const copies = Object.assign({}, root.videoPlaybackCopies)
+        delete copies[job.key]
+        root.videoPlaybackCopies = copies
+    }
+
+    function setVideoPlaybackDemand(owner: var, job: var): void {
+        const previous = root._videoPlaybackDemand.get(owner)
+        if (root._sameVideoJob(previous, job)) return
+        if (job) root._videoPlaybackDemand.set(owner, job)
+        else root._videoPlaybackDemand.delete(owner)
+        if (previous && !root._videoJobNeeded(previous)) {
+            root._videoCheckQueue = root._videoCheckQueue.filter(queued => !root._sameVideoJob(queued, previous))
+            root._videoPlaybackQueue = root._videoPlaybackQueue.filter(queued => !root._sameVideoJob(queued, previous))
+            root._discardVideoJob(previous)
+        }
+        root._cancelObsoleteVideoJob(_videoCheckProc)
+        root._cancelObsoleteVideoJob(_videoPlaybackProc)
+        if (job) root._requestVideoPlaybackCopy(job)
+    }
+
+    // The worker owns its decoder and staging directory. New native workers
+    // observe stdin as a cancellation pipe, reap their decoder, and return 6.
+    // Older workers ignore the byte and finish normally; never kill them
+    // externally and leave their ffmpeg child behind.
+    function _cancelObsoleteVideoJob(worker: var): void {
+        if (!worker.job || !worker.running || worker.cancelSent) return
+        if (root._videoJobCurrent(worker.job) && root._videoJobNeeded(worker.job)) return
+        worker.cancelSent = true
+        worker.write("cancel\n")
+    }
+
+    function _videoJobCancelled(job: var, checking: bool): void {
+        if (!root._videoJobCurrent(job)) return
+        if (root._videoJobNeeded(job)) {
+            // A reader can return while cancellation is in flight. Keep the
+            // same recipe (including a forced rebuild) and restart it.
+            if (checking) root._videoCheckQueue.unshift(job)
+            else root._videoPlaybackQueue.push(job)
+        } else root._discardVideoJob(job)
     }
 
     function _setVideoPlaybackState(key: string, state: string): void {
@@ -793,13 +849,13 @@ Singleton {
         root.videoPlaybackCopies = copy
     }
 
-    function _videoPlaybackJob(path: string, tier: int, fps: int): var {
-        return { key: path + "@" + tier + "@" + fps, path: path, tier: tier, fps: fps,
-            output: root._videoPlaybackDir + "/" + MD5.hash(path) + "-" + tier + (fps > 0 ? "-" + fps : "") + ".mp4" }
+    function _videoPlaybackJob(path: string, tier: int, fps: int, glyph: bool): var {
+        return { key: path + "@" + tier + "@" + fps + (glyph ? "@glyph" : ""), path: path, tier: tier, fps: fps, glyph: glyph,
+            revision: root.fileRevisions[path] ?? 0, output: root._videoPlaybackDir + "/" + Qt.md5(path) + "-" + tier + (fps > 0 ? "-" + fps : "") + (glyph ? "-glyph" : "") + ".mp4" }
     }
 
-    function _requestVideoPlaybackCopy(path: string, tier: int, fps: int): void {
-        const job = root._videoPlaybackJob(path, tier, fps)
+    function _requestVideoPlaybackCopy(job: var): void {
+        if (!root._videoJobCurrent(job) || !root._videoJobNeeded(job)) return
         if (root.videoPlaybackCopies[job.key] !== undefined) return
         root._setVideoPlaybackState(job.key, "")
         root._videoCheckQueue.push(job)
@@ -808,11 +864,12 @@ Singleton {
 
     // A player could not open the copy (removed, cut short): it is made again once, and the file itself plays meanwhile.
     property var _videoPlaybackFailures: ({})
-    function videoPlaybackFailed(path: string, height: int, fps = 0): void {
+    function videoPlaybackFailed(path: string, height: int, fps = 0, glyph = false): void {
         const clean = FileUtils.trimFileProtocol(String(path ?? ""))
         const tier = root._videoPlaybackHeights.find(h => h >= height) ?? 0
         if (!clean || !tier) return
-        const job = root._videoPlaybackJob(clean, tier, fps > 0 ? fps : tier <= 540 ? 30 : 0)
+        const job = root._videoPlaybackJob(clean, tier, fps > 0 ? fps : tier <= 540 ? 30 : 0, glyph)
+        if (!root._videoJobNeeded(job)) return
         const state = root.videoPlaybackCopies[job.key]
         if (state === "building" || state === "original") return
         if (root._videoPlaybackFailures[job.key]) {
@@ -825,36 +882,67 @@ Singleton {
         root._runVideoPlaybackQueue()
     }
 
+    function _videoJobCurrent(job: var): bool {
+        return !!job && job.revision === (root.fileRevisions[job.path] ?? 0)
+    }
+
     function _runVideoChecks(): void {
-        if (_videoCheckProc.running || root._videoCheckQueue.length === 0) return
-        const job = root._videoCheckQueue.shift()
-        _videoCheckProc.job = job
-        _videoCheckProc.command = [root._videoPlaybackScript, "--check", job.path, job.output, String(job.tier), String(job.fps)]
-        _videoCheckProc.running = true
+        // Claim synchronously. Process.running changes only after the deferred
+        // spawn, so it cannot serve as a reservation for the next request.
+        if (_videoCheckProc.job !== null) return
+        while (root._videoCheckQueue.length > 0) {
+            const job = root._videoCheckQueue.shift()
+            if (!root._videoJobCurrent(job) || !root._videoJobNeeded(job)) {
+                root._discardVideoJob(job)
+                continue
+            }
+            _videoCheckProc.job = job
+            _videoCheckProc.cancelSent = false
+            _videoCheckProc.command = [Directories.accelPath, "video-playback-native", "--check", job.path, job.output, String(job.tier), String(job.fps)].concat(job.glyph ? ["glyph"] : [])
+            _videoCheckProc.running = true
+            return
+        }
     }
 
     function _runVideoPlaybackQueue(): void {
-        if (_videoPlaybackProc.running || root._videoPlaybackQueue.length === 0) return
+        if (_videoPlaybackProc.job !== null) return
         // The latest one asked for is the one on screen.
-        const job = root._videoPlaybackQueue.pop()
-        _videoPlaybackProc.job = job
-        _videoPlaybackProc.command = [root._videoPlaybackScript].concat(job.again ? ["--again"] : [])
-            .concat([job.path, job.output, String(job.tier), String(job.fps)])
-        _videoPlaybackProc.running = true
+        while (root._videoPlaybackQueue.length > 0) {
+            const job = root._videoPlaybackQueue.pop()
+            if (!root._videoJobCurrent(job) || !root._videoJobNeeded(job)) {
+                root._discardVideoJob(job)
+                continue
+            }
+            _videoPlaybackProc.job = job
+            _videoPlaybackProc.cancelSent = false
+            _videoPlaybackProc.command = [Directories.accelPath, "video-playback-native"].concat(job.again ? ["--again"] : [])
+                .concat([job.path, job.output, String(job.tier), String(job.fps)].concat(job.glyph ? ["glyph"] : []))
+            _videoPlaybackProc.running = true
+            return
+        }
     }
 
-    readonly property string _videoPlaybackScript: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/videos/video-playback-copy.sh`
 
     // Looking for a copy never waits behind a copy being made: until it answers there is nothing to play.
     Process {
         id: _videoCheckProc
         property var job: null
+        property bool cancelSent: false
+        stdinEnabled: true
+        environment: ({ INIR_VIDEO_CANCEL_STDIN: "1" })
+        onStarted: root._cancelObsoleteVideoJob(_videoCheckProc)
         onExited: exitCode => {
             const job = _videoCheckProc.job
-            if (exitCode === 1) {
-                root._setVideoPlaybackState(job.key, "building")
-                root._videoPlaybackQueue.push(job)
-                root._runVideoPlaybackQueue()
+            _videoCheckProc.job = null
+            if (!root._videoJobCurrent(job)) { root._runVideoChecks(); return }
+            if (exitCode === 6) {
+                root._videoJobCancelled(job, true)
+            } else if (exitCode === 1) {
+                if (root._videoJobNeeded(job)) {
+                    root._setVideoPlaybackState(job.key, "building")
+                    root._videoPlaybackQueue.push(job)
+                    root._runVideoPlaybackQueue()
+                } else root._discardVideoJob(job)
             } else {
                 root._setVideoPlaybackState(job.key, exitCode === 0 ? job.output : "original")
             }
@@ -865,15 +953,21 @@ Singleton {
     Process {
         id: _videoPlaybackProc
         property var job: null
+        property bool cancelSent: false
+        stdinEnabled: true
+        environment: ({ INIR_VIDEO_CANCEL_STDIN: "1" })
+        onStarted: root._cancelObsoleteVideoJob(_videoPlaybackProc)
         onExited: exitCode => {
             const job = _videoPlaybackProc.job
-            root._setVideoPlaybackState(job.key, exitCode === 0 ? job.output : "original")
+            _videoPlaybackProc.job = null
+            if (exitCode === 6)
+                root._videoJobCancelled(job, false)
+            else if (root._videoJobCurrent(job))
+                root._setVideoPlaybackState(job.key, exitCode === 0 ? job.output : "original")
             root._runVideoPlaybackQueue()
         }
     }
 
-    property string thumbgenScriptPath: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/thumbnails/thumbgen-venv.sh`
-    property string generateThumbnailsMagickScriptPath: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/thumbnails/generate-thumbnails-magick.sh`
     
     // Calculate standard Freedesktop thumbnail path
     // size: "normal" (128), "large" (256), "x-large" (512), "xx-large" (1024)
@@ -883,22 +977,11 @@ Singleton {
         let cleanPath = FileUtils.trimFileProtocol(filePath)
         if (!cleanPath.startsWith("/")) cleanPath = Quickshell.env("PWD") + "/" + cleanPath
         
-        // Encode URI path segments (similar to python urllib.parse.quote(p, safe=""))
-        // JS encodeURIComponent encodes everything except A-Za-z0-9-_.!~*'()
-        // We need to match Python's behavior for strict path encoding
-        const parts = cleanPath.split("/")
-        const encodedParts = parts.map(p => {
-            // Manual encoding for characters that encodeURIComponent misses or handles differently if needed
-            // But standard encodeURIComponent is usually close enough for file paths
-            return encodeURIComponent(p).replace(/[!'()*]/g, function(c) {
-                return '%' + c.charCodeAt(0).toString(16);
-            });
-        })
-        const url = "file://" + encodedParts.join("/")
-        
-        const md5Hash = MD5.hash(url)
-        const cacheDir = Quickshell.env("HOME") + "/.cache/thumbnails/" + size
-        return cacheDir + "/" + md5Hash + ".png"
+        // Freedesktop hashes the URI with uppercase percent-encoded UTF-8 bytes.
+        const encodedParts = cleanPath.split("/").map(part =>
+            encodeURIComponent(part).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase()))
+        const md5Hash = Qt.md5("file://" + encodedParts.join("/"))
+        return `${Directories.genericCachePath}/thumbnails/${size}/${md5Hash}.png`
     }
 
     property alias directory: folderModel.folder
@@ -961,31 +1044,56 @@ Singleton {
         return !!root._failedThumbnailOutputs[FileUtils.trimFileProtocol(String(outputPath ?? ""))]
     }
 
-    // Whether thumbnails exist is asked for many paths per process, never one process per tile:
-    // a folder of a few hundred wallpapers used to start a few hundred `test -f` at once and ran
-    // the shell out of file descriptors.
+    // Validate visible tiles in one process per batch, not one per image.
+    // Require the native JSON envelope before publishing cache results.
     signal thumbnailsChecked(var found)
     property var _thumbnailCheckQueue: ({})
     property int _thumbnailCheckRetryMs: 0
-    function requestThumbnailCheck(outputPath: string): void {
+    readonly property bool _thumbnailGalleryOpen: GlobalStates.wallpaperSelectorOpen
+        || GlobalStates.wallpaperLauncherOpen || GlobalStates.coverflowSelectorOpen
+    property var _thumbnailSourceStamps: ({})
+    signal thumbnailRefreshRequested()
+    on_ThumbnailGalleryOpenChanged: if (!root._thumbnailGalleryOpen) root._thumbnailSourceStamps = ({})
+    Timer {
+        interval: 2500
+        repeat: true
+        running: root._thumbnailGalleryOpen
+        onTriggered: {
+            if (!root.thumbnailGenerationRunning && !thumbnailCheckProc.running
+                && Object.keys(root._thumbnailCheckQueue).length === 0)
+                root.thumbnailRefreshRequested()
+        }
+    }
+
+    function requestThumbnailCheck(outputPath: string, sourcePath = ""): void {
         const normalizedPath = FileUtils.trimFileProtocol(String(outputPath ?? ""))
         if (!normalizedPath) return
-        root._thumbnailCheckQueue[normalizedPath] = true
+        let source = FileUtils.trimFileProtocol(String(sourcePath ?? ""))
+        if (source && !source.startsWith("/")) source = Quickshell.env("PWD") + "/" + source
+        root._thumbnailCheckQueue[normalizedPath] = source
         if (!thumbnailCheckProc.running && !thumbnailCheckRetry.running) thumbnailCheckFlush.restart()
     }
     function _runThumbnailCheck(): void {
         if (thumbnailCheckProc.running) return
         const paths = Object.keys(root._thumbnailCheckQueue).slice(0, 400)
         if (paths.length === 0) return
+        const pairs = paths.map(path => [root._thumbnailCheckQueue[path], path])
         paths.forEach(path => delete root._thumbnailCheckQueue[path])
-        thumbnailCheckProc.paths = paths
-        thumbnailCheckProc.lines = []
+        thumbnailCheckProc.pairs = pairs
         thumbnailCheckProc.finished = false
-        thumbnailCheckProc.command = ["sh", "-c", 'for p do [ -s "$p" ] && printf "%s\\n" "$p"; done; echo __done__', "sh"].concat(paths)
+        const command = [Directories.accelPath, "thumbgen-check"]
+        pairs.forEach(pair => command.push(pair[0], pair[1]))
+        thumbnailCheckProc.command = command
         thumbnailCheckProc.running = true
     }
-    function _requeueThumbnailCheck(paths: var): void {
-        paths.forEach(path => root._thumbnailCheckQueue[path] = true)
+    function _restoreThumbnailChecks(pairs: var): void {
+        pairs.forEach(pair => {
+            if (root._thumbnailCheckQueue[pair[1]] === undefined)
+                root._thumbnailCheckQueue[pair[1]] = pair[0]
+        })
+    }
+    function _requeueThumbnailCheck(pairs: var): void {
+        root._restoreThumbnailChecks(pairs)
         root._thumbnailCheckRetryMs = Math.min(8000, Math.max(1000, root._thumbnailCheckRetryMs * 2))
         thumbnailCheckRetry.interval = root._thumbnailCheckRetryMs
         thumbnailCheckRetry.restart()
@@ -994,40 +1102,61 @@ Singleton {
     Timer { id: thumbnailCheckRetry; onTriggered: root._runThumbnailCheck() }
     Process {
         id: thumbnailCheckProc
-        property var paths: []
-        property var lines: []
+        property var pairs: []
         property bool finished: false
-        stdout: SplitParser {
-            onRead: line => thumbnailCheckProc.lines.push(line)
-        }
+        stdout: StdioCollector { id: thumbnailCheckOutput }
         onExited: (exitCode, exitStatus) => {
             thumbnailCheckProc.finished = true
-            const paths = thumbnailCheckProc.paths
-            if (!thumbnailCheckProc.lines.includes("__done__")) {
-                root._requeueThumbnailCheck(paths)
+            const pairs = thumbnailCheckProc.pairs
+            const paths = pairs.map(pair => pair[1])
+            let result = null
+            if (exitCode === 0) {
+                try { result = JSON.parse(thumbnailCheckOutput.text) } catch (e) {}
+            }
+            const found = result?.found
+            const sources = result?.sources
+            if (result?.mediaCache !== 1 || !found
+                || !paths.every(path => typeof found[path] === "string" || found[path] === false)) {
+                root._requeueThumbnailCheck(pairs)
                 return
             }
             root._thumbnailCheckRetryMs = 0
-            const existing = new Set(thumbnailCheckProc.lines)
-            const found = {}
             const nextKnown = Object.assign({}, root._knownThumbnailOutputs)
-            paths.forEach(path => {
-                found[path] = existing.has(path)
-                if (found[path]) nextKnown[path] = true
-                else delete nextKnown[path]
+            const refreshed = new Set()
+            pairs.forEach(pair => {
+                const source = pair[0], path = pair[1]
+                // A newer request for this path arrived while the check ran.
+                if (root._thumbnailCheckQueue[path] !== undefined) {
+                    delete found[path]
+                    return
+                }
+                if (root._thumbnailGalleryOpen && sources && source && sources[source] !== undefined) {
+                    const stamp = sources[source]
+                    const before = root._thumbnailSourceStamps[source]
+                    const revision = root.fileRevisions[source] ?? 0
+                    if (before && before.stamp !== stamp && before.revision === revision && !refreshed.has(source)) {
+                        refreshed.add(source)
+                        root.refreshFile(source)
+                    }
+                    root._thumbnailSourceStamps[source] = { stamp: stamp, revision: root.fileRevisions[source] ?? 0 }
+                }
+                if (found[path]) {
+                    nextKnown[path] = true
+                    if (path.endsWith(".jpg") && source && !root.videoFirstFrames[source])
+                        root._cacheFirstFrame(source, path)
+                } else delete nextKnown[path]
             })
             root._knownThumbnailOutputs = nextKnown
             root.thumbnailsChecked(found)
             if (Object.keys(root._thumbnailCheckQueue).length > 0) thumbnailCheckFlush.restart()
         }
-        // Out of descriptors or processes, the check never starts and never exits: try it later
-        // instead of reading that as "no thumbnail" and queueing generation for every tile.
+        // Out of descriptors or processes, the check never starts and never exits: try it later.
         onRunningChanged: if (!running) thumbnailCheckStartGuard.restart()
     }
     Timer {
         id: thumbnailCheckStartGuard
         interval: 0
-        onTriggered: if (!thumbnailCheckProc.finished) root._requeueThumbnailCheck(thumbnailCheckProc.paths)
+        onTriggered: if (!thumbnailCheckProc.finished) root._requeueThumbnailCheck(thumbnailCheckProc.pairs)
     }
 
     function load() {}
@@ -1190,7 +1319,7 @@ Singleton {
     function _wallpaperTransitionSettleMs(): int {
         return Math.max(
             AwwwBackend.active ? (AwwwBackend.transitionDurationMs + 400) : 0,
-            Appearance.calcEffectiveDuration(Config.options?.background?.transition?.duration ?? 800)
+            root.transitionMs
         )
     }
 
@@ -1207,7 +1336,7 @@ Singleton {
         _applySuppressTimer.restart()
         applyProc.activeRequestKey = root._applyRequestKey(normalizedPath, darkMode, noSwitch)
         const command = [
-            Directories.wallpaperSwitchScriptPath,
+            ...Directories.wallpaperSwitchCommand,
             "--image", normalizedPath,
             "--mode", (darkMode ? "dark" : "light"),
             "--skip-config-write"
@@ -1277,7 +1406,7 @@ Singleton {
     }
 
     function openFallbackPicker(darkMode = Appearance.m3colors.darkmode) {
-        applyProc.exec([Directories.wallpaperSwitchScriptPath, "--mode", (darkMode ? "dark" : "light")])
+        applyProc.exec([...Directories.wallpaperSwitchCommand, "--mode", (darkMode ? "dark" : "light")])
     }
 
     function applySelectionTarget(path, target = "main", darkMode = Appearance.m3colors.darkmode, monitorName = "") {
@@ -1469,13 +1598,33 @@ Singleton {
         Config.setNestedValue("background.wallpapersByMonitor", newArray)
     }
 
+    property int _pickGeneration: 0
+    property var _pendingPick: null
+
+    function _cancelPick(): void {
+        root._pickGeneration++
+        root._pendingPick = null
+        if (folderProbe.running) folderProbe.running = false
+    }
+
+    function _runPickProbe(): void {
+        if (folderProbe.running || !root._pendingPick) return
+        folderProbe.pick = root._pendingPick
+        root._pendingPick = null
+        folderProbe.command = ["test", "-d", folderProbe.pick.path]
+        folderProbe.running = true
+    }
+
     Process {
         id: folderProbe
         property var pick: null
-        onExited: exitCode => {
+        onExited: (code, status) => {
             const pick = folderProbe.pick
-            if (exitCode === 0) root.setDirectory(pick.path)
-            else root.applySelectionTarget(pick.path, pick.target, pick.darkMode, pick.monitorName)
+            if (pick && pick.generation === root._pickGeneration && status === 0) {
+                if (code === 0) root.setDirectory(pick.path)
+                else root.applySelectionTarget(pick.path, pick.target, pick.darkMode, pick.monitorName)
+            }
+            if (root._pendingPick) Qt.callLater(root._runPickProbe)
         }
     }
 
@@ -1506,12 +1655,19 @@ Singleton {
         const perMonitor = (Config.options?.background?.multiMonitor?.enable ?? false) ? monitorName : ""
         // Where it lands is what the picker aims at now: closing it forgets that.
         const landing = root.resolveSelectionTarget(target, perMonitor)
+        root._cancelPick()
+        root._cancelDirectoryRequest()
+        root._scheduleFolderModelTransitionEnd()
+        if (root.folders.includes(path)) {
+            root.setDirectory(path)
+            return
+        }
         if (root.extensions.includes(path.split(".").pop().toLowerCase())) {
             root.applySelectionTarget(path, landing, darkMode, perMonitor)
             return
         }
-        folderProbe.pick = { path: path, target: landing, darkMode: darkMode, monitorName: perMonitor }
-        folderProbe.exec(["test", "-d", path])
+        root._pendingPick = { path: path, target: landing, darkMode: darkMode, monitorName: perMonitor, generation: root._pickGeneration }
+        root._runPickProbe()
     }
 
     function randomFromCurrentFolder(darkMode = Appearance.m3colors.darkmode, monitorName = "", target = "") {
@@ -1549,50 +1705,70 @@ Singleton {
         }
     }
 
+    property int _directoryRequestGeneration: 0
+    property var _pendingDirectoryRequest: null
+
+    function _cancelDirectoryRequest(): void {
+        root._directoryRequestGeneration++
+        root._pendingDirectoryRequest = null
+        defaultFolderMove.stop()
+        if (validateDirProc.running) validateDirProc.running = false
+    }
+
+    function _runDirectoryRequest(): void {
+        if (validateDirProc.running || !root._pendingDirectoryRequest) return
+        const request = root._pendingDirectoryRequest
+        root._pendingDirectoryRequest = null
+        validateDirProc.request = request
+        validateDirProc.command = [Directories.accelPath, "wallpaper-paths", "type", request.path]
+        validateDirProc.running = true
+    }
+
     Process {
         id: validateDirProc
-        property string nicePath: ""
-        property bool _pendingFileCheck: false
-        function setDirectoryIfValid(path) {
-            validateDirProc.nicePath = FileUtils.trimFileProtocol(path).replace(/\/+$/, "")
-            if (/^\/*$/.test(validateDirProc.nicePath)) validateDirProc.nicePath = "/"
-            validateDirProc._pendingFileCheck = false
-            validateDirProc.exec(["test", "-d", validateDirProc.nicePath])
-        }
-        onExited: (exitCode, exitStatus) => {
-            if (!validateDirProc._pendingFileCheck) {
-                if (exitCode === 0) {
-                    root._setFolderModelDirectory(FileUtils.fileUrl(validateDirProc.nicePath))
-                    return
+        property var request: null
+        onExited: (code, status) => {
+            const request = validateDirProc.request
+            if (request && request.generation === root._directoryRequestGeneration) {
+                if (status === 0 && (code === 0 || code === 1)) {
+                    const path = code === 0 ? request.path : (FileUtils.parentDirectory(request.path) || "/")
+                    root._setFolderModelDirectory(FileUtils.fileUrl(path))
+                } else {
+                    root._atStart = false
+                    root._scheduleFolderModelTransitionEnd()
                 }
-                validateDirProc._pendingFileCheck = true
-                validateDirProc.exec(["test", "-f", validateDirProc.nicePath])
-                return
             }
-            if (exitCode === 0) {
-                root._setFolderModelDirectory(FileUtils.fileUrl(FileUtils.parentDirectory(validateDirProc.nicePath)))
-            } else {
-                root._atStart = false
-                root._scheduleFolderModelTransitionEnd()
-            }
+            if (root._pendingDirectoryRequest) Qt.callLater(root._runDirectoryRequest)
         }
     }
 
     function setDirectory(path) {
+        const raw = FileUtils.trimFileProtocol(String(path ?? ""))
+        if (!raw) return
+        const nicePath = raw.replace(/\/+$/, "") || "/"
+        root._cancelPick()
+        root._cancelDirectoryRequest()
         root._beginFolderModelTransition()
-        validateDirProc.setDirectoryIfValid(path)
+        root._pendingDirectoryRequest = { path: nicePath, generation: root._directoryRequestGeneration }
+        root._runDirectoryRequest()
     }
     function navigateUp() {
+        root._cancelPick()
+        root._cancelDirectoryRequest()
         root._beginFolderModelTransition()
         folderModel.navigateUp()
         root._scheduleFolderModelTransitionEnd()
     }
     function navigateBack() {
+        root._cancelPick()
+        root._cancelDirectoryRequest()
         root._beginFolderModelTransition()
         folderModel.navigateBack()
         root._scheduleFolderModelTransitionEnd()
     }
     function navigateForward() {
+        root._cancelPick()
+        root._cancelDirectoryRequest()
         root._beginFolderModelTransition()
         folderModel.navigateForward()
         root._scheduleFolderModelTransitionEnd()
@@ -1624,46 +1800,94 @@ Singleton {
     readonly property var places: root._placeCandidates.filter((place, i) => place.path.length > 0
         && root._existingPlaces.includes(place.path)
         && root._placeCandidates.findIndex(other => other.path === place.path) === i)
+    property int _placeGeneration: 0
+    property bool _placePending: false
+
     function checkPlaces(): void {
         root._placesAsked = true
-        placeCheck.running = false
-        placeCheck.command = ["bash", "-c", 'for p; do [ -d "$p" ] && printf "%s\\n" "$p"; done', "_"].concat(root._placeCandidates.map(place => place.path))
+        root._placeGeneration++
+        root._placePending = true
+        root._runPlaceCheck()
+    }
+    function _runPlaceCheck(): void {
+        if (!root._placePending || placeCheck.running) return
+        root._placePending = false
+        placeCheck.generation = root._placeGeneration
+        placeCheck.paths = root._placeCandidates.map(place => place.path)
+        placeCheck.command = [Directories.accelPath, "wallpaper-paths", "directories"].concat(placeCheck.paths)
         placeCheck.running = true
     }
     on_PlaceCandidatesChanged: if (root._placesAsked) root.checkPlaces()
     Process {
         id: placeCheck
-        stdout: StdioCollector { onStreamFinished: root._existingPlaces = text.split("\n").filter(line => line.length > 0) }
+        property int generation: -1
+        property var paths: []
+        stdout: StdioCollector { id: placeOutput }
+        onExited: code => {
+            if (code === 0 && generation === root._placeGeneration) {
+                try {
+                    const paths = JSON.parse(placeOutput.text)
+                    if (Array.isArray(paths)) root._existingPlaces = paths
+                } catch (e) {}
+            }
+            if (root._placePending) Qt.callLater(root._runPlaceCheck)
+        }
     }
 
     property var folderInfo: ({})
+    property int _folderScanGeneration: 0
+    property bool _folderScanPending: false
+
     function scanFolders(): void {
+        root._folderScanGeneration++
         folderScanDelay.restart()
     }
-    onDirectoryChanged: root.folderInfo = ({})
+
+    onEffectiveDirectoryChanged: {
+        root._folderScanGeneration++
+        root.folderInfo = ({})
+        if (folderScan?.running) folderScan.running = false
+    }
+
+    function _runFolderScan(): void {
+        if (!root._folderScanPending || folderScan.running) return
+        root._folderScanPending = false
+        root._startFolderScan(root._folderScanGeneration)
+    }
+
+    function _startFolderScan(generation: int): void {
+        if (generation !== root._folderScanGeneration || folderScan.running) return
+        folderScan.generation = generation
+        const path = root.effectiveDirectory.replace(/\/+$/, "") || "/"
+        folderScan.command = [Directories.accelPath, "scan-wallpaper-folders", path].concat(Array.from(root.extensions))
+        folderScan.running = true
+    }
+
     Timer {
         id: folderScanDelay
         interval: 120
         onTriggered: {
-            folderScan.running = false
-            folderScan.running = true
+            root._folderScanPending = true
+            if (folderScan.running) folderScan.running = false
+            else root._runFolderScan()
         }
     }
+
     Process {
         id: folderScan
-        command: ["bash", "-c", 'find "$1" -mindepth 1 -maxdepth 1 -type d ! -name ".*" -print0 2>/dev/null | while IFS= read -r -d "" d; do '
-            + 'files=$(find "$d" -maxdepth 1 -type f \\( ' + root.extensions.map(ext => "-iname '*." + ext + "'").join(" -o ") + ' \\) ! -name ".*" 2>/dev/null | sort); '
-            + 'n=$(printf "%s" "$files" | grep -c .); printf "%s\\t%s\\t%s\\n" "$d" "$n" "$(printf "%s" "$files" | head -n1)"; done', "_", root.effectiveDirectory.replace(/\/+$/, "") || "/"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const info = {}
-                for (const line of text.split("\n")) {
-                    const [path, count, cover] = line.split("\t")
-                    if (path)
-                        info[path] = { count: Number(count) || 0, cover: cover ?? "" }
+        property int generation: -1
+        stdout: StdioCollector { id: folderScanOutput }
+        onExited: code => {
+            const generation = folderScan.generation
+            if (generation === root._folderScanGeneration) {
+                let result = null
+                if (code === 0) {
+                    try { result = JSON.parse(folderScanOutput.text) } catch (e) {}
                 }
-                root.folderInfo = info
+                if (result?.folders && typeof result.folders === "object" && !Array.isArray(result.folders))
+                    root.folderInfo = result.folders
             }
+            if (root._folderScanPending) Qt.callLater(root._runFolderScan)
         }
     }
 
@@ -1719,6 +1943,7 @@ Singleton {
 
     property string _pendingThumbnailSize: ""
     property string _pendingThumbnailDir: ""
+    property bool _thumbnailBatchPending: false
     property var _singleThumbPending: ({})
     property var _singleThumbQueue: []
     
@@ -1726,6 +1951,7 @@ Singleton {
         if (!["normal", "large", "x-large", "xx-large"].includes(size)) throw new Error("Invalid thumbnail size")
         root._pendingThumbnailSize = size
         root._pendingThumbnailDir = FileUtils.trimFileProtocol(root.directory)
+        root._thumbnailBatchPending = true
         thumbgenDebounce.restart()
     }
 
@@ -1735,8 +1961,9 @@ Singleton {
     }
 
     function ensureThumbnailForPath(filePath: string, size = "large", replace = false) {
-        const normalizedPath = FileUtils.trimFileProtocol(String(filePath ?? ""))
+        let normalizedPath = FileUtils.trimFileProtocol(String(filePath ?? ""))
         if (!normalizedPath || normalizedPath.length === 0) return
+        if (!normalizedPath.startsWith("/")) normalizedPath = Quickshell.env("PWD") + "/" + normalizedPath
         if (!["normal", "large", "x-large", "xx-large"].includes(size)) return
 
         const outputPath = root.getExpectedThumbnailPath(normalizedPath, size)
@@ -1759,21 +1986,10 @@ Singleton {
         if (root._singleThumbQueue.length === 0) return
 
         const item = root._singleThumbQueue.shift()
-        const maxSize = Images.thumbnailSizes[item.size] ?? 256
-        const outputDir = FileUtils.parentDirectory(item.outputPath)
-        // 0: it was already there · 10: made now · anything else: the source could not be read.
-        // Paths go in as arguments, never pasted into the script.
-        const script = 'mkdir -p "$(dirname "$2")" || exit 20; '
-            + 'if [ "$4" != 1 ] && [ -s "$2" ]; then exit 0; fi; rm -f "$2"; '
-            + (root.isVideoFile(item.filePath)
-                ? 'ffmpeg -hide_banner -loglevel error -y -i "$1" -vf "thumbnail=n=100,scale=\'min($3,iw)\':\'min($3,ih)\':force_original_aspect_ratio=decrease" -frames:v 1 -update 1 "$2" >/dev/null 2>&1'
-                : 'magick "$1[0]" -resize "${3}x${3}" "$2" >/dev/null 2>&1')
-            + ' && [ -s "$2" ] && exit 10; rm -f "$2"; exit 20'
-
         _singleThumbProc._key = item.key
         _singleThumbProc._filePath = item.filePath
         _singleThumbProc._outputPath = item.outputPath
-        _singleThumbProc.command = ["sh", "-c", script, "sh", item.filePath, item.outputPath, String(maxSize), item.replace ? "1" : "0"]
+        _singleThumbProc.command = [Directories.accelPath, "thumbgen-one", item.filePath, item.size].concat(item.replace ? ["--replace"] : [])
         _singleThumbProc.running = true
     }
 
@@ -1787,10 +2003,11 @@ Singleton {
         id: thumbgenDebounce
         interval: 300
         onTriggered: {
-            if (thumbgenProc.running) return
+            if (root.thumbnailGenerationRunning || !root._thumbnailBatchPending) return
+            root._thumbnailBatchPending = false
             thumbgenProc.directory = root._pendingThumbnailDir
             thumbgenProc._size = root._pendingThumbnailSize
-            thumbgenProc.command = [thumbgenScriptPath, "--size", root._pendingThumbnailSize, "--workers", "4", "--machine_progress", "-d", root._pendingThumbnailDir]
+            thumbgenProc.command = [Directories.accelPath, "thumbgen", "--size", root._pendingThumbnailSize, "--workers", "4", "--machine_progress", "-d", root._pendingThumbnailDir]
             root.thumbnailGenerationProgress = 0
             thumbgenProc.running = true
         }
@@ -1802,38 +2019,37 @@ Singleton {
         property string _size: ""
         stdout: SplitParser {
             onRead: data => {
+                if (data === "THUMB_PROTOCOL 1") return
+                if (data.startsWith("THUMB_UPDATED ")) {
+                    try { root.thumbnailGeneratedFile(JSON.parse(data.slice(14))) } catch (e) {}
+                    return
+                }
                 let match = data.match(/PROGRESS (\d+)\/(\d+)/)
                 if (match) root.thumbnailGenerationProgress = parseInt(match[1]) / parseInt(match[2])
-                match = data.match(/FILE (.+)/)
-                if (match) root.thumbnailGeneratedFile(match[1])
             }
         }
         onExited: (exitCode, exitStatus) => {
-            if (exitCode !== 0) {
-                thumbgenFallbackProc.command = [generateThumbnailsMagickScriptPath, "--size", thumbgenProc._size, "-d", FileUtils.trimFileProtocol(thumbgenProc.directory)]
-                thumbgenFallbackProc.running = true
-                return
-            }
+            if (exitCode !== 0)
+                console.warn("[Wallpapers] Native thumbnail batch failed (exit " + exitCode + "): " + thumbgenProc.directory)
             root.thumbnailGenerated(thumbgenProc.directory)
+            if (root._thumbnailBatchPending) thumbgenDebounce.restart()
         }
-    }
-
-    Process {
-        id: thumbgenFallbackProc
-        onExited: root.thumbnailGenerated(thumbgenProc.directory)
     }
 
     Process {
         id: _singleThumbProc
+        stdout: StdioCollector { id: singleThumbOutput }
         property string _key: ""
         property string _filePath: ""
         property string _outputPath: ""
         onExited: (exitCode, exitStatus) => {
-            if (exitCode === 0 || exitCode === 10)
+            const nativeResult = singleThumbOutput.text.trim() === "THUMB_ONE"
+            if (nativeResult && (exitCode === 0 || exitCode === 10)) {
+                delete root._failedThumbnailOutputs[_singleThumbProc._outputPath]
                 root.rememberThumbnail(_singleThumbProc._outputPath)
-            if (exitCode === 10)
                 root.thumbnailGeneratedFile(_singleThumbProc._filePath)
-            if (exitCode === 20) {
+            }
+            if (exitCode === 20 || !nativeResult) {
                 const failed = Object.assign({}, root._failedThumbnailOutputs)
                 failed[_singleThumbProc._outputPath] = true
                 root._failedThumbnailOutputs = failed

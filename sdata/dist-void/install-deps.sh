@@ -166,7 +166,6 @@ VOID_OCR_PACKAGES=(
 # Screencapture: screenshot, recording, annotation
 VOID_SCREENCAPTURE_PACKAGES=(
   swappy
-  wf-recorder
   ImageMagick
   ffmpeg
 )
@@ -175,6 +174,7 @@ VOID_SCREENCAPTURE_PACKAGES=(
 VOID_FONTS_PACKAGES=(
   curl
   unzip
+  xz
   fontconfig
   cmake
   extra-cmake-modules
@@ -193,7 +193,6 @@ VOID_FONTS_PACKAGES=(
   kf6-kdecoration-devel
   dejavu-fonts-ttf
   twemoji
-  nerd-fonts-ttf
   kvantum
   breeze
   plasma-integration
@@ -260,7 +259,6 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
     [ocr-jpn]="tesseract-ocr-jpn"
     [ocr-chi-sim]="tesseract-ocr-chi_sim"
     [ocr-chi-tra]="tesseract-ocr-chi_tra"
-    [font-jetbrains-mono-nerd]="nerd-fonts-ttf"
     [plasma-integration]="plasma-integration"
     [font-noto-color-emoji]="noto-fonts-emoji"
   )
@@ -275,8 +273,10 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
   _need_tesseract_adapter=false
   _need_visual_providers=false
   _need_font_providers=false
+  _need_jetbrains_nerd=false
   _need_darkly=false
   _need_umbriel=false
+  _need_gsr=false
   _ocr_fallback_models=()
   read -r -a _miss_cmds <<<"$ONLY_MISSING_DEPS"
   for cmd in "${_miss_cmds[@]}"; do
@@ -304,7 +304,14 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
     fi
     if [[ "$cmd" == font-providers ]]; then
       _need_font_providers=true
-      for _miss_pkg in curl unzip python3 fontconfig; do
+      for _miss_pkg in curl unzip xz python3 fontconfig; do
+        [[ " ${_miss_pkgs[*]} " == *" ${_miss_pkg} "* ]] || _miss_pkgs+=("$_miss_pkg")
+      done
+      continue
+    fi
+    if [[ "$cmd" == font-jetbrains-mono-nerd ]]; then
+      _need_jetbrains_nerd=true
+      for _miss_pkg in curl xz fontconfig; do
         [[ " ${_miss_pkgs[*]} " == *" ${_miss_pkg} "* ]] || _miss_pkgs+=("$_miss_pkg")
       done
       continue
@@ -319,6 +326,10 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
           kf6-frameworkintegration-devel kf6-kdecoration-devel; do
         [[ " ${_miss_pkgs[*]} " == *" ${_miss_pkg} "* ]] || _miss_pkgs+=("$_miss_pkg")
       done
+      continue
+    fi
+    if [[ "$cmd" == gpu-screen-recorder ]]; then
+      _need_gsr=true
       continue
     fi
     # doctor asks for it when the Umbriel setup built is behind its pins or stopped starting
@@ -346,11 +357,12 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
 
   if [[ ${#_miss_pkgs[@]} -gt 0 ]]; then
     _pending_pkgs=()
-    for _miss_pkg in "${_miss_pkgs[@]}"; do
-      if ! xbps-query -p pkgver "$_miss_pkg" >/dev/null 2>&1; then
-        _pending_pkgs+=("$_miss_pkg")
-      fi
-    done
+    _unavailable_pkgs=()
+    inir_native_packages void false _pending_pkgs _unavailable_pkgs "${_miss_pkgs[@]}" || return
+    if [[ ${#_unavailable_pkgs[@]} -gt 0 ]]; then
+      log_error "Unavailable Void packages: ${_unavailable_pkgs[*]}"
+      return 1
+    fi
     _miss_pkgs=("${_pending_pkgs[@]}")
   fi
 
@@ -371,13 +383,18 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
     install_user_visual_themes || return 1
   fi
   if $_need_font_providers; then
-    install_user_fonts || return 1
+    provider_fonts-download || return 1
+  elif $_need_jetbrains_nerd; then
+    install_user_jetbrains_nerd || return 1
   fi
   if $_need_darkly; then
     install_darkly_source /usr || return 1
   fi
   if [[ ${#_ocr_fallback_models[@]} -gt 0 ]]; then
     install_void_ocr_models "${_ocr_fallback_models[@]}" || return 1
+  fi
+  if $_need_gsr; then
+    provider_gpu-screen-recorder || return 1
   fi
   if $_need_umbriel; then
     provider_umbriel || return 1
@@ -441,6 +458,7 @@ fi
 if ${INSTALL_SCREENCAPTURE:-true}; then
   tui_info "Installing screencapture packages..."
   v pkg_sudo xbps-install "${installflags[@]}" "${VOID_SCREENCAPTURE_PACKAGES[@]}"
+  provider_gpu-screen-recorder || log_warning "GPU Screen Recorder unavailable; screen recording stays off"
 fi
 
 # OCR belongs to both toolkit utilities and screencapture. Provision it once
@@ -455,7 +473,7 @@ fi
 if ${INSTALL_FONTS:-true}; then
   tui_info "Installing fonts and theming packages..."
   v pkg_sudo xbps-install "${installflags[@]}" "${VOID_FONTS_PACKAGES[@]}"
-  install_user_fonts || return 1
+  provider_fonts-download || return 1
   install_user_visual_themes || return 1
   install_darkly_source /usr || return 1
 fi

@@ -7,6 +7,7 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Quickshell
@@ -16,14 +17,23 @@ import Quickshell.Widgets
 import qs.services
 import qs.modules.common
 import qs.modules.common.widgets
+import qs.modules.common.glyph
 import qs.modules.common.functions
 import qs.modules.common.welcome
+import qs.modules.shared.background.edit as Edit
 
 Scope {
     id: root
-    property string firstRunFilePath: FileUtils.trimFileProtocol(`${Directories.state}/user/first_run.txt`)
-    property string firstRunFileContent: "This file is just here to confirm you've been greeted :>"
+    property bool previewing: false
+    property bool _markFirstRun: false
+    property string _openAfterClose: ""
     property int currentStep: 0
+
+    component PageMask: MultiEffect {
+        maskEnabled: true
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1
+    }
 
     // ─── Responsive scale ───
     readonly property real screenWidth: focusedScreen?.width ?? 1920
@@ -31,9 +41,9 @@ Scope {
     readonly property bool compact: screenHeight < 1000
     readonly property bool veryCompact: screenHeight < 720
     readonly property int screenPadding: veryCompact ? 12 : compact ? 24 : 60
-    readonly property int cardPadding: compact ? 22 : 30
     property real cardWidth: 0
-    readonly property real stepWidth: Math.max(0, root.cardWidth - 2 * (root.compact ? 22 : 28) - 2 * root.welcomeFrameInset)
+    /// The room a family's frame leaves for the step, set by the frame on screen.
+    property real stepWidth: 0
     readonly property int totalSteps: 5
     property var focusedScreen: GlobalStates.primaryScreen
     readonly property real screenAspect: root.screenWidth / Math.max(1, root.screenHeight)
@@ -94,15 +104,10 @@ Scope {
     readonly property real welcomeControlRadius: root.familyLook?.welcomeControlRadius ?? 12
     readonly property real welcomeChoiceRadius: root.familyLook?.welcomeChoiceRadius ?? 14
     readonly property real welcomeCardRadius: root.familyLook?.welcomeCardRadius ?? 16
-    readonly property real welcomeFrameInset: root.familyLook?.welcomeFrameInset ?? 0
-    readonly property real welcomeHeadlineSize: root.familyLook?.welcomeHeadlineSize ?? 0
-    readonly property color welcomeSegmentFill: root.familyLook?.welcomeSegmentFill ?? root.welcomeSurfaceRaised
     readonly property real welcomeKeyRadius: root.familyLook?.welcomeKeyRadius ?? 7
     readonly property bool welcomeBorderless: root.familyLook?.welcomeBorderless ?? false
     readonly property real welcomePlateRadius: root.familyLook?.welcomePlateRadius ?? 16
     readonly property color welcomeQuietFill: root.familyLook?.welcomeQuietFill ?? "transparent"
-    readonly property bool welcomeChoiceMark: root.familyLook?.welcomeChoiceMark ?? true
-    readonly property real welcomeIntroShare: root.familyLook?.welcomeIntroShare ?? 0.43
     // What the active family offers on the base steps (its welcome part): starting profiles and style presets, each
     // answering the config values it writes (`profileValues(id)`, `styleValues(id, profile)`). A family with neither
     // keeps only Effects and the wallpaper on those steps; one with its own pages sums them up (`startSummary`).
@@ -243,9 +248,29 @@ Scope {
         Config.setNestedValue(path, value)
     }
 
-    function chooseFamily(id: string): void {
+    // The wizard is the family chosen: its frame, its controls, its type. The one on screen leaves in glyphs from where
+    // the choice was made, with the next already under it.
+    signal changing(string id, var from)
+    function chooseFamily(id: string, from: var): void {
+        if (id === root.family) return
+        root.changing(id, from ?? null)
+    }
+    function wear(id: string): void {
         root.requestedFamily = id
-        ShellExec.ipc("panelFamily", "set", [id])
+        Glyph.family = id
+        ShellExec.ipc("panelFamily", "wear", [id])
+    }
+
+    readonly property bool lastStep: root.currentStep === root.totalSteps - 1
+    function go(step: int): void {
+        if (!root._closing && step >= 0 && step < root.currentStep)
+            root.currentStep = step
+    }
+    function back(): void { root.go(root.currentStep - 1) }
+    function next(): void {
+        if (root._closing) return
+        if (root.lastStep) root.finish(false)
+        else root.currentStep++
     }
 
     onCurrentStepChanged: if (root.firstRunSetup) root._enterStep(root.currentStep)
@@ -262,7 +287,9 @@ Scope {
             }
             if (!root.initialPerformanceApplied) {
                 root.initialPerformanceApplied = true
-                root.applyPerformancePreset(root.selectedPerformancePreset)
+                // Keep reduced motion selected on the first screen or before setup.
+                if (!Config.options.performance.reduceAnimations)
+                    root.applyPerformancePreset(root.selectedPerformancePreset)
             }
         }
         const entry = `${root.family}:${step}`
@@ -274,8 +301,10 @@ Scope {
 
     // Skip lands where Continue would: every step not reached yet sets its recommended pick.
     function skipRest(): void {
-        for (let step = root.currentStep + 1; step < root.totalSteps - 1; step++)
-            root._enterStep(step)
+        if (root.firstRunSetup) {
+            for (let step = root.currentStep + 1; step < root.totalSteps - 1; step++)
+                root._enterStep(step)
+        }
         root.finish(true)
     }
 
@@ -303,6 +332,7 @@ Scope {
         }
     ]
     readonly property var placementRows: root.familyWelcome?.placementRows ?? []
+    readonly property string familyArt: String(Plugins.manifests[root.family]?.art ?? "bloom")
 
     readonly property var steps: [
         {
@@ -318,27 +348,73 @@ Scope {
         }
     ]
 
+    // All families offer the same commands and the bindings shipped for this compositor.
+    readonly property var readyActions: [
+        { glyph: "search", name: Translation.tr("App launcher"), line: Translation.tr("Apps, files and actions"), keys: Translation.tr("Super+Space").split("+"), verb: ["ipc", "overview", "open"] },
+        { glyph: "tune", name: Translation.tr("Quick settings"), line: Translation.tr("Network, audio and brightness"), keys: [], verb: ["ipc", "controlPanel", "open"] },
+        { glyph: "content_paste", name: Translation.tr("Clipboard history"), line: Translation.tr("Everything you copied"), keys: ["Super", "V"], verb: ["ipc", "clipboard", "open"] },
+        { glyph: "wallpaper", name: Translation.tr("Wallpapers"), line: Translation.tr("Choose a background"), keys: CompositorService.isJay ? [] : ["Ctrl", "Alt", "T"], verb: ["ipc", "wallpaperSelector", "open"] },
+        { glyph: "settings", name: Translation.tr("Settings"), line: Translation.tr("Every option, searchable"), keys: CompositorService.isJay ? ["Super", "S"] : ["Super", ","], verb: ["ipc", "settings", "open"] },
+        { glyph: "keyboard", name: Translation.tr("Show all shortcuts"), line: Translation.tr("Open the full shortcut list"), keys: ["Super", "/"], verb: ["ipc", "cheatsheet", "open"] }
+    ]
+
+    readonly property var readyLinks: [
+        { label: Translation.tr("Docs"), glyph: "menu_book", url: "https://inir.space/docs/" },
+        { label: Translation.tr("Troubleshoot"), glyph: "build", url: "https://inir.space/docs/limitations/" },
+        { label: Translation.tr("Report a bug"), glyph: "bug_report", url: "https://github.com/snowarch/inir/issues" }
+    ]
+
+    // The final page's actions leave onboarding before opening another surface, so its
+    // full-screen input region and exclusive keyboard cannot cover the destination.
+    property var _launchAfterClose: []
+    function finishWith(command: var): void {
+        if (root._closing) return
+        root._launchAfterClose = Array.from(command ?? [])
+        root.finish(false)
+    }
+
+    function finishWithUrl(url: string): void {
+        if (root._closing) return
+        root._openAfterClose = url
+        root.finish(false)
+    }
+
     function finish(skipped: bool): void {
         if (root._closing) return
         root._closing = true
-        // Write config keys
-        Config.setNestedValue("welcomeWizard.completed", !skipped)
-        Config.setNestedValue("welcomeWizard.skipped", skipped)
+        _entryTimer.stop()
+        _contentEntryTimer.stop()
+        root._markFirstRun = root.firstRunSetup
+        if (!skipped || root.firstRunSetup)
+            Config.setNestedValues({ "welcomeWizard.completed": !skipped, "welcomeWizard.skipped": skipped })
         // Reverse the entry animation
         root._contentReady = false
         root._entryReady = false
         _exitTimer.start()
     }
 
+    property bool _exitReady: false
+    function _finishExit(): void {
+        // Reduced motion has no exit delay. The selected setup still needs to reach
+        // disk before the process exits or the destination reads it.
+        if (!root._exitReady || Config.persistencePending) return
+        root._exitReady = false
+        if (root._markFirstRun) FirstRunExperience.disableNextTime()
+        if (root._openAfterClose.length > 0) Qt.openUrlExternally(root._openAfterClose)
+        else if (root._launchAfterClose.length > 0) ShellExec.inir(root._launchAfterClose)
+        else if (root._markFirstRun)
+            Quickshell.execDetached(["notify-send", Translation.tr("Welcome to iNiR"), Translation.tr("Press Super+/ for all keyboard shortcuts."), "-a", "iNiR"])
+        Qt.quit()
+    }
+    Connections {
+        target: Config
+        function onPersistencePendingChanged(): void { Qt.callLater(root._finishExit) }
+    }
     Timer {
         id: _exitTimer
         interval: Appearance.animationsEnabled ? 400 : 0
         repeat: false
-        onTriggered: {
-            // first_run.txt is already written by FirstRunExperience before launching us
-            Quickshell.execDetached(["notify-send", Translation.tr("Welcome to inir"), Translation.tr("Press Super+/ for all keyboard shortcuts."), "-a", "Shell"])
-            Qt.quit()
-        }
+        onTriggered: { root._exitReady = true; root._finishExit() }
     }
 
     Loader {
@@ -350,7 +426,7 @@ Scope {
     Component.onCompleted: {
         WelcomeHost.wizard = root
         Quickshell.watchFiles = false
-        MaterialThemeLoader.reapplyTheme()
+        ThemeService.applyCurrentTheme()
         Config.readWriteDelay = 0
         // Staggered entry: scrim first, then card content
         if (Appearance.animationsEnabled) {
@@ -381,7 +457,8 @@ Scope {
         active: WelcomeHost.wizard === root
         PanelWindow {
             id: wizardPanel
-            visible: true
+            screen: root.focusedScreen
+            visible: Config.ready && Plugins.ready
             color: "transparent"
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.namespace: "quickshell:welcome"
@@ -397,7 +474,7 @@ Scope {
             Item {
                 id: scrim
                 anchors.fill: parent
-                opacity: root._entryReady ? 1.0 : 0.0
+                opacity: root._entryReady && !root.previewing ? 1.0 : 0.0
                 Behavior on opacity {
                     enabled: Appearance.animationsEnabled
                     NumberAnimation {
@@ -418,33 +495,33 @@ Scope {
                 anchors.fill: parent
             }
 
-            // Main wizard card: one stable onboarding frame. Page content follows the
-            // same flat sections, dense rows and selective tonal groups used by iNiR.
+            // Outside the wizard the desktop stays in sight, and answers the pointer with a faint print of the chosen hand.
+            GlyphField {
+                anchors.fill: parent
+                opacity: scrim.opacity
+                visible: opacity > 0
+                surface: "settings"
+                reach: 150
+                ground: 0.34
+                tint: root.welcomePrimary
+                warmth: root.welcomeSecondary
+            }
+
             Item {
                 id: wizardCard
-                    onWidthChanged: root.cardWidth = width
-                readonly property real preferredHeight: root.currentStep === 4 ? (root.compact ? 720 : 770)
-                    : root.currentStep === 0 ? (root.compact ? 660 : 720)
-                    : (root.compact ? 690 : 750)
+                // One size for every family and step: the surface changes, not its place.
+                readonly property real preferredHeight: root.compact ? 780 : 820
                 anchors.centerIn: parent
-                width: Math.max(360, Math.min(1120,
-                    root.screenWidth - 2 * root.screenPadding))
-                height: Math.max(360, Math.min(root.screenHeight - 2 * root.screenPadding,
-                    preferredHeight))
+                width: Math.max(360, Math.min(1200, root.screenWidth - 2 * root.screenPadding))
+                height: Math.max(360, Math.min(root.screenHeight - 2 * root.screenPadding, preferredHeight))
                 focus: true
-
-                Behavior on height {
-                    enabled: Appearance.animationsEnabled
-                    NumberAnimation {
-                        duration: Appearance.animation.elementResize.duration
-                        easing.type: Appearance.animation.elementResize.type
-                        easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
-                    }
-                }
+                onWidthChanged: root.cardWidth = width
 
                 transformOrigin: Item.Center
+                enabled: !root._closing && !root.previewing
+                visible: opacity > 0
                 scale: root._contentReady ? 1.0 : 0.96
-                opacity: root._contentReady ? 1.0 : 0.0
+                opacity: root._contentReady && !root.previewing ? 1.0 : 0.0
                 Behavior on scale {
                     enabled: Appearance.animationsEnabled
                     NumberAnimation {
@@ -459,341 +536,131 @@ Scope {
                 }
 
                 Keys.onEscapePressed: root.finish(true)
-                Keys.onLeftPressed: if (root.currentStep > 0) root.currentStep--
-                Keys.onRightPressed: if (root.currentStep < root.totalSteps - 1) root.currentStep++
-                Keys.onReturnPressed: root.currentStep < root.totalSteps - 1 ? root.currentStep++ : root.finish(false)
-                Keys.onEnterPressed: root.currentStep < root.totalSteps - 1 ? root.currentStep++ : root.finish(false)
+                Keys.onSpacePressed: root.previewing = true
+                Keys.onLeftPressed: root.back()
+                Keys.onRightPressed: if (!root.lastStep) root.next()
+                Keys.onReturnPressed: root.next()
+                Keys.onEnterPressed: root.next()
 
-                PanelSurface {
-                    id: cardBg
-                    visible: !frameLoader.active
-                    anchors.fill: parent
-                    surfaceDialect: "material"
-                    elevation: 1
-                    borderless: false
-                    opaqueSurface: true
-                    cardStyle: true
-                    outlined: true
-                    radiusOverride: root.welcomePanelRadius
-                    clipContent: true
-
+                // Tab and arrow navigation must also reach controls below the fold.
+                Connections {
+                    target: wizardCard.Window.window
+                    function onActiveFocusItemChanged(): void {
+                        const control = target.activeFocusItem
+                        if (!control || (control instanceof Control && !control.visualFocus)) return
+                        for (let parent = control.parent; parent && parent !== stepHost; parent = parent.parent) {
+                            if (!(parent instanceof Flickable) || !parent.interactive) continue
+                            const y = control.mapToItem(parent, 0, 0).y
+                            const bottom = y + control.height
+                            if (y < 0 || bottom > parent.height) {
+                                parent.contentY += y < 0 ? y - 8 : bottom - parent.height + 8
+                                parent.returnToBounds()
+                            }
+                        }
+                    }
                 }
 
-                Loader {
-                    id: frameLoader
+                // The family's frame holds the step in its `stage`; the step itself outlives a change of family.
+                Item {
+                    id: worn
                     anchors.fill: parent
-                    active: !!root.familyWelcome?.frame
-                    sourceComponent: root.familyWelcome?.frame ?? null
-                }
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: root.welcomeFrameInset
-                    spacing: 0
-
-                    // First-run navigation follows the same quiet tab grammar used
-                    // across Settings: labels and glyphs sit on the field, and the
-                    // active step is carried by one short accent rule.
+                    Loader {
+                        id: frameLoader
+                        anchors.fill: parent
+                        sourceComponent: root.familyWelcome?.shell ?? null
+                    }
                     Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: root.compact ? 58 : 66
-
-                        RowLayout {
+                        id: stepHost
+                        parent: frameLoader.item?.stage ?? worn
+                        anchors.fill: parent
+                        clip: true
+                        onWidthChanged: root.stepWidth = width
+                        // A family may supply a complete page, including its own edge treatment.
+                        // Keep only the current page alive, particularly the wallpaper and theme previews.
+                        Loader {
+                            id: stepStack
                             anchors.fill: parent
-                            anchors.leftMargin: root.compact ? 16 : 22
-                            anchors.rightMargin: root.compact ? 14 : 20
-                            spacing: root.compact ? 6 : 10
-
-                            RowLayout {
-                                Layout.preferredWidth: wizardCard.width >= 820 ? 138 : 46
-                                spacing: 9
-                                Loader {
-                                    active: !!root.familyWelcome?.mark
-                                    visible: active
-                                    Layout.preferredWidth: 30
-                                    Layout.preferredHeight: 30
-                                    sourceComponent: root.familyWelcome?.mark ?? null
-                                }
-                                MaterialSymbol {
-                                    visible: !root.familyWelcome?.mark
-                                    text: "deployed_code"
-                                    iconSize: 26
-                                    color: root.welcomeAccent
-                                }
-                                ColumnLayout {
-                                    visible: wizardCard.width >= 820
-                                    spacing: 0
-                                    WelcomeText {
-                                        text: "iNiR"
-                                        font.family: root.welcomeFontTitle
-                                        font.pixelSize: Appearance.font.pixelSize.normal
-                                        font.weight: Font.Bold
-                                        color: root.welcomeOnSurface
-                                    }
-                                    WelcomeText {
-                                        text: Translation.tr("Step %1 of %2").arg(root.currentStep + 1).arg(root.totalSteps)
-                                        font.pixelSize: root.welcomeFontMeta
-                                        color: root.welcomeSecondaryText
-                                    }
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-
-                                Repeater {
-                                    model: root.steps
-
-                                    RippleButton {
-                                        id: stepTab
-                                        required property int index
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        implicitHeight: root.compact ? 44 : 48
-                                        enabled: index <= root.currentStep
-                                        opacity: enabled ? 1 : 0.62
-                                        buttonRadius: 10
-                                        colBackground: index === root.currentStep
-                                            ? root.welcomeAccentContainer
-                                            : "transparent"
-                                        colBackgroundHover: index === root.currentStep
-                                            ? root.welcomeAccentHover
-                                            : root.welcomeSurfaceHigh
-                                        colRipple: root.welcomeSurfaceHighest
-                                        onClicked: root.currentStep = index
-
-                                        contentItem: Item {
-                                            WelcomeText {
-                                                id: stepLabel
-                                                anchors.centerIn: parent
-                                                visible: wizardCard.width >= 860
-                                                text: stepTab.modelData.title
-                                                font.family: root.welcomeFontTitle
-                                                font.pixelSize: root.welcomeFontCaption
-                                                font.weight: stepTab.index === root.currentStep ? Font.Bold : Font.Medium
-                                                color: stepTab.index === root.currentStep
-                                                    ? root.welcomeOnSurface : root.welcomeSecondaryText
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
-                                                elide: Text.ElideRight
-                                            }
-
-                                            MaterialSymbol {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                x: stepLabel.visible
-                                                    ? Math.max(7, stepLabel.x - width - 6)
-                                                    : Math.round((parent.width - width) / 2)
-                                                text: stepTab.index < root.currentStep ? "check" : stepTab.modelData.icon
-                                                iconSize: 15
-                                                color: stepTab.index === root.currentStep
-                                                    ? root.welcomeAccent
-                                                    : stepTab.index < root.currentStep
-                                                        ? root.welcomeAccent
-                                                        : root.welcomeSecondaryText
-                                            }
-
-                                            Rectangle {
-                                                anchors.bottom: parent.bottom
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                width: stepTab.index === root.currentStep ? Math.min(parent.width - 18, 58) : 0
-                                                height: 2
-                                                radius: 1
-                                                color: root.welcomeAccent
-                                                Behavior on width {
-                                                    enabled: Appearance.animationsEnabled
-                                                    NumberAnimation {
-                                                        duration: Appearance.animation.elementResize.duration
-                                                        easing.type: Appearance.animation.elementResize.type
-                                                        easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            RippleButton {
-                                id: skipButton
-                                visible: root.currentStep < root.totalSteps - 1
-                                implicitWidth: skipContent.implicitWidth + 16
-                                implicitHeight: 34
-                                buttonRadius: 10
-                                colBackground: "transparent"
-                                colBackgroundHover: root.welcomeSurfaceHigh
-                                colRipple: root.welcomeSurfaceHighest
-                                onClicked: root.skipRest()
-
-                                contentItem: RowLayout {
-                                    id: skipContent
-                                    anchors.centerIn: parent
-                                    spacing: 5
-                                    WelcomeText {
-                                        visible: wizardCard.width >= 760
-                                        text: Translation.tr("Skip setup")
-                                        font.pixelSize: root.welcomeFontMeta
-                                        color: root.welcomeSecondaryText
-                                    }
-                                    MaterialSymbol {
-                                        text: "close"
-                                        iconSize: 14
-                                        color: root.welcomeSecondaryText
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: 1
-                        color: ColorUtils.applyAlpha(root.welcomeOutline, 0.55)
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.leftMargin: root.compact ? 22 : 28
-                        Layout.rightMargin: root.compact ? 22 : 28
-                        Layout.topMargin: root.compact ? 14 : 18
-                        Layout.bottomMargin: root.compact ? 10 : 14
-                        spacing: root.compact ? 10 : 13
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 18
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 3
-
-                                WelcomeText {
-                                    Layout.fillWidth: true
-                                    text: root.steps[root.currentStep].headline
-                                    font.family: root.welcomeFontTitle
-                                    font.pixelSize: root.welcomeHeadlineSize > 0 ? root.welcomeHeadlineSize
-                                        : root.compact ? 28 : 32
-                                    font.weight: Font.Bold
-                                    font.letterSpacing: -0.42
-                                    color: root.welcomeOnSurface
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                }
-
-                                WelcomeText {
-                                    Layout.fillWidth: true
-                                    visible: !root.veryCompact
-                                    text: root.steps[root.currentStep].subtitle
-                                    font.pixelSize: root.welcomeFontBody
-                                    font.weight: Font.Medium
-                                    color: root.welcomeSecondaryText
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-
-                            StackLayout {
-                                id: stepStack
-                                anchors.fill: parent
-                                currentIndex: root.currentStep
-                                property int prevStep: 0
-
-                                onCurrentIndexChanged: {
-                                    stepTranslate.x = currentIndex > prevStep ? 18 : -18
+                            focus: true
+                            readonly property int step: root.currentStep
+                            readonly property bool ownPage: root.lastStep ? !!root.familyWelcome?.readyPage
+                                : step > 0 && root.customSteps
+                            readonly property var defaults: [intro, features, theme, layout, ready]
+                            sourceComponent: ownPage ? (root.lastStep ? root.familyWelcome.readyPage
+                                : root.familyWelcome.pages[step - 1]) : defaults[step]
+                            property int prevStep: 0
+                            onStepChanged: {
+                                if (Appearance.animationsEnabled && item) {
+                                    stepTranslate.x = step > prevStep ? 18 : -18
                                     stepFade.restart()
-                                    prevStep = currentIndex
+                                } else {
+                                    stepFade.stop()
+                                    opacity = 1
+                                    stepTranslate.x = 0
                                 }
-
-                                transform: Translate { id: stepTranslate; x: 0 }
-                                opacity: 1
-
-                                SequentialAnimation {
-                                    id: stepFade
-                                    ParallelAnimation {
-                                        NumberAnimation { target: stepStack; property: "opacity"; from: 0.55; to: 1; duration: 190; easing.type: Easing.OutCubic }
-                                        NumberAnimation { target: stepTranslate; property: "x"; to: 0; duration: 220; easing.type: Easing.OutCubic }
-                                    }
-                                }
-
-                                Item { WelcomeIntroPage { id: welcomePage; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.bottom: parent.bottom } ScrollEdgeFade { target: welcomePage; visible: welcomePage.contentHeight > welcomePage.height } }
-                                Item {
-                                    WelcomeFeaturesPage { id: featuresPage; visible: !root.customSteps; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.bottom: parent.bottom }
-                                    Loader { id: familyPage0; active: root.customSteps; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.bottom: parent.bottom; sourceComponent: root.familyWelcome?.pages?.[0] ?? null }
-                                    ScrollEdgeFade { target: featuresPage; visible: !root.customSteps && target.contentHeight > target.height }
-                                }
-                                Item {
-                                    WelcomeThemePage { id: themePage; visible: !root.customSteps; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.bottom: parent.bottom }
-                                    Loader { id: familyPage1; active: root.customSteps; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.bottom: parent.bottom; sourceComponent: root.familyWelcome?.pages?.[1] ?? null }
-                                    ScrollEdgeFade { target: themePage; visible: !root.customSteps && target.contentHeight > target.height }
-                                }
-                                Item {
-                                    WelcomeLayoutPage { id: layoutPage; visible: !root.customSteps; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.bottom: parent.bottom }
-                                    Loader { id: familyPage2; active: root.customSteps; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.bottom: parent.bottom; sourceComponent: root.familyWelcome?.pages?.[2] ?? null }
-                                    ScrollEdgeFade { target: layoutPage; visible: !root.customSteps && target.contentHeight > target.height }
-                                }
-                                Item { WelcomeReadyPage { id: readyPage; anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.bottom: parent.bottom } }
+                                prevStep = step
                             }
+                            transform: Translate { id: stepTranslate }
+                            ParallelAnimation {
+                                id: stepFade
+                                NumberAnimation { target: stepStack; property: "opacity"; from: 0.55; to: 1; duration: 190; easing.type: Easing.OutCubic }
+                                NumberAnimation { target: stepTranslate; property: "x"; to: 0; duration: 220; easing.type: Easing.OutCubic }
+                            }
+                            layer.enabled: edge.item?.active ?? false
+                            layer.effect: PageMask { maskSource: edge.item?.mask ?? null }
                         }
-                    }
-
-                    // Fixed footer, mirroring the proven greeter pattern: one nested
-                    // surface, one secondary action, one primary action.
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: root.compact ? 56 : 62
-
-                        Rectangle {
-                            anchors.top: parent.top
-                            width: parent.width
-                            height: 1
-                            color: ColorUtils.applyAlpha(root.welcomeOutline, 0.55)
-                        }
-
-                        RowLayout {
+                        Loader {
+                            id: edge
                             anchors.fill: parent
-                            anchors.leftMargin: root.compact ? 16 : 22
-                            anchors.rightMargin: root.compact ? 16 : 22
-                            spacing: 10
-
-                            WelcomeActionButton {
-                                visible: root.currentStep > 0
-                                Layout.preferredWidth: 102
-                                materialIcon: "arrow_back"
-                                label: Translation.tr("Back")
-                                onClicked: root.currentStep--
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            WelcomeActionButton {
-                                Layout.preferredWidth: root.currentStep === root.totalSteps - 1 ? 148 : 124
-                                primary: true
-                                materialIcon: root.currentStep === root.totalSteps - 1 ? "rocket_launch" : "arrow_forward"
-                                label: root.currentStep === root.totalSteps - 1 ? Translation.tr("Get Started") : Translation.tr("Continue")
-                                onClicked: root.currentStep < root.totalSteps - 1 ? root.currentStep++ : root.finish(false)
-                            }
+                            active: stepStack.item instanceof Flickable
+                            sourceComponent: Edit.ScrollEdgeFade { flick: stepStack.item; blurs: false }
                         }
+                        Component { id: intro; WelcomeIntroPage {} }
+                        Component { id: features; WelcomeFeaturesPage {} }
+                        Component { id: theme; WelcomeThemePage {} }
+                        Component { id: layout; WelcomeLayoutPage {} }
+                        Component { id: ready; WelcomeReadyPage {} }
                     }
+                }
+                GlyphVeil {
+                    id: veil
+                    anchors.fill: parent
+                    target: worn
+                    hand: "type"
+                    tint: root.welcomePrimary
+                    warmth: root.welcomeSecondary
+                    duration: 1100
+                }
+                Connections {
+                    target: root
+                    function onChanging(id: string, from: var): void {
+                        veil.origin = from ? Qt.point((veil.mapFromItem(from, from.width / 2, 0).x) / Math.max(1, veil.width),
+                            veil.mapFromItem(from, 0, from.height / 2).y / Math.max(1, veil.height)) : Qt.point(0.5, 0.5)
+                        veil.take(() => root.wear(id))
+                    }
+                }
+            }
+
+            // Reveal the real shell without passing clicks or keys through to it.
+            MouseArea {
+                id: preview
+                anchors.fill: parent
+                visible: root.previewing
+                onVisibleChanged: {
+                    if (visible) forceActiveFocus()
+                    else if (!root._closing) wizardCard.forceActiveFocus()
+                }
+                onClicked: root.previewing = false
+                Keys.onPressed: event => {
+                    event.accepted = true
+                    if (!event.isAutoRepeat) root.previewing = false
+                }
+                WelcomeActionButton {
+                    anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Math.round(parent.height * 0.16) }
+                    primary: true
+                    label: Translation.tr("Back")
+                    onClicked: root.previewing = false
                 }
             }
         }
     }
-
-    // ═══════════════════════════════════════════════════════════════════════
-    // STEP CONTENT COMPONENTS
-    // ═══════════════════════════════════════════════════════════════════════
-
-    // First-run choices use tonal selection like the established Material selectors:
-    // the whole option changes mass/outline instead of repeating a decorative side rail.
-
 }

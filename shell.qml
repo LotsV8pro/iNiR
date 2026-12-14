@@ -503,13 +503,13 @@ ShellRoot {
         /// Create a new widget scaffold in the widgets directory
         function create(name: string): string {
             if (!name || name.length === 0) return "Usage: inir customWidgets create <name>"
-            CustomWidgets.create(name)
+            if (!CustomWidgets.create(name)) return CustomWidgets.operationError
             return `Creating widget "${name}" in ${CustomWidgets.widgetsDir}/${name}/...`
         }
         /// Remove a custom widget by ID
         function remove(widgetId: string): string {
             if (!widgetId || widgetId.length === 0) return "Usage: inir customWidgets remove <id>"
-            CustomWidgets.remove(widgetId)
+            if (!CustomWidgets.remove(widgetId)) return CustomWidgets.operationError
             return `Removing widget "${widgetId}"...`
         }
     }
@@ -519,12 +519,17 @@ ShellRoot {
     /// Quick settings panel. Toggles, sliders, and system controls without opening full settings.
     IpcHandler {
         target: "controlPanel"
+        function _family(name: string): bool {
+            const verb = GlobalStates.familyVerb("controlPanel", name)
+            if (verb) verb()
+            return verb !== null
+        }
         /// Open/close control panel
-        function toggle(): void { GlobalStates.controlPanelOpen = !GlobalStates.controlPanelOpen }
+        function toggle(): void { if (!_family("toggle")) GlobalStates.controlPanelOpen = !GlobalStates.controlPanelOpen }
         /// Close control panel
-        function close(): void { GlobalStates.controlPanelOpen = false }
+        function close(): void { if (!_family("close")) GlobalStates.controlPanelOpen = false }
         /// Open control panel
-        function open(): void { GlobalStates.controlPanelOpen = true }
+        function open(): void { if (!_family("open")) GlobalStates.controlPanelOpen = true }
     }
 
     /// Centered welcome hub panel (ii family): greeting, clock, notifications, media, weather, calendar, todo, system
@@ -784,6 +789,19 @@ ShellRoot {
                 return `no page ${key}`
             GlobalStates.openSettingsAt(key, "")
             return key
+        }
+        /// Open a Hub item in the active Settings host, including a separate Settings process.
+        function openHubItem(id: string): string {
+            if (!/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/.test(id))
+                return "invalid item id"
+            if (GlobalStates._settingsInShell()) {
+                Hub.requestedId = id
+                Hub.ensureLoaded()
+                GlobalStates.openSettingsAt("hub", "")
+            } else {
+                Quickshell.execDetached(["env", "QS_SETTINGS_PAGE=hub", `QS_SETTINGS_HUB_ITEM=${id}`, Directories.inir, "settings-window"])
+            }
+            return id
         }
         /// Number of settings pages
         function count(): int { return GlobalStates.settingsPageKeys.length }
@@ -1273,7 +1291,7 @@ ShellRoot {
 
         // Later in the cycle slides left, earlier slides right.
         const direction = nextIndex > currentIndex ? "left" : "right"
-        root.startFamilyTransition(nextFamily, direction)
+        root.startFamilyTransition(nextFamily, direction, false)
     }
 
     function setPanelFamily(family: string) {
@@ -1282,11 +1300,25 @@ ShellRoot {
             const currentIndex = families.indexOf(currentFamily)
             const nextIndex = families.indexOf(family)
             const direction = nextIndex > currentIndex ? "left" : "right"
-            root.startFamilyTransition(family, direction)
+            root.startFamilyTransition(family, direction, false)
         }
     }
 
-    function startFamilyTransition(targetFamily: string, direction: string) {
+    // The welcome wizard changes families under its own dissolve: no overlay, and a choice made mid-change is kept.
+    property string _wornNext: ""
+    function wearPanelFamily(family: string): void {
+        if (!families.includes(family)) return
+        if (root._transitionInProgress) { root._wornNext = family; return }
+        if (family !== (Config.options?.panelFamily ?? "ii")) root.startFamilyTransition(family, "left", true)
+    }
+
+    function wearNext(): void {
+        const next = root._wornNext
+        root._wornNext = ""
+        if (next.length > 0) root.wearPanelFamily(next)
+    }
+
+    function startFamilyTransition(targetFamily: string, direction: string, bare: bool) {
         // A transition that never finished used to wedge every later switch:
         // the guard stayed true, so this returned silently, and because the
         // overlay was never armed its own watchdog could not run either. If the
@@ -1313,7 +1345,7 @@ ShellRoot {
         }
 
         // Keep old and new layer-shell trees out of the same Wayland dispatch.
-        if (!(Config.options?.familyTransitionAnimation ?? true)) {
+        if (bare || !(Config.options?.familyTransitionAnimation ?? true)) {
             _transitionInProgress = true
             _transitionUsesOverlay = false
             root._warmFamily(targetFamily)
@@ -1430,6 +1462,7 @@ ShellRoot {
             if (directSwap) {
                 root._transitionInProgress = false
                 root._transitionUsesOverlay = false
+                root.wearNext()
             }
         }
     }
@@ -1453,6 +1486,7 @@ ShellRoot {
         _transitionUsesOverlay = false
         GlobalStates.familyTransitionActive = false
         GlobalStates.familyTransitionTarget = ""
+        root.wearNext()
     }
 
     // Do not retain the inactive family's visual imports outside a transition.
@@ -1482,5 +1516,7 @@ ShellRoot {
         function cycle(): void { root.cyclePanelFamily() }
         /// Set specific family ("ii", "waffle", or "iris")
         function set(family: string): void { root.setPanelFamily(family) }
+        /// Change to a family at once, without the full-screen transition (the welcome wizard, whose own window dissolves)
+        function wear(family: string): void { root.wearPanelFamily(family) }
     }
 }

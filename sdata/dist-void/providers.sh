@@ -165,14 +165,24 @@ provider_ocr-vertical-models() {
 }
 provider_darkly() { install_darkly_source /usr "$@"; }
 provider_themes-download() { install_user_visual_themes "$@"; }
-# Void packages every library Umbriel and its portal need, but neither program: both are built at their pins
-# (build_umbriel_source, sdata/lib/user-providers.sh)
+# Void packages every library Umbriel and its portal need, but neither program: the binary builds both at their pins
 provider_umbriel() {
-  umbriel_build_current && return 0
-  pkg_sudo xbps-install -Sy base-devel pkg-config meson ninja curl xorg-server-xwayland wayland-devel wayland-protocols \
-    wlroots0.20-devel libxkbcommon-devel libinput-devel libei-devel pixman-devel tomlplusplus-devel json-c++ \
-    cairo-devel pango-devel libdrm-devel libdisplay-info-devel eudev-libudev-devel lcms2-devel libglvnd-devel \
-    libgbm-devel jemalloc-devel libxcb-devel xcb-util-wm-devel glib-devel sdbus-c++-devel pipewire-devel gtk4-devel \
-    || return 1
-  build_umbriel_source
+  native_umbriel_provider source-umbriel
 }
+
+provider_gpu-screen-recorder() {
+  gsr_compatible && return 0
+  if xbps-query -R gpu-screen-recorder >/dev/null 2>&1; then
+    pkg_sudo xbps-install -Sy gpu-screen-recorder && gsr_compatible && return 0
+  fi
+  # ffmpeg-devel is the 4.4 development ABI on Void; GSR's VAAPI and Vulkan
+  # encoders need the formats and frame synchronization API in FFmpeg 6.1.
+  pkg_sudo xbps-install -Sy base-devel git meson ninja pkg-config Vulkan-Headers ffmpeg6-devel \
+    libX11-devel libXcomposite-devel libXrandr-devel libXfixes-devel libXdamage-devel pulseaudio-devel \
+    libva-devel libdrm-devel libcap-devel wayland-devel libglvnd-devel pipewire-devel dbus-devel || return 1
+  build_gsr_source
+}
+
+# XBPS bundles every Nerd Font family in one multi-GiB package. Reuse the
+# verified upstream JetBrains Mono provider instead of installing unrelated fonts.
+provider_fonts-download() { install_user_fonts && install_user_jetbrains_nerd; }

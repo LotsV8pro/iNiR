@@ -32,6 +32,7 @@ Singleton {
     readonly property string familySchemeChoice: String(Plugins.setting(panelFamily, "scheme", "auto"))
     readonly property bool familyAppsSurface: Boolean(Plugins.setting(panelFamily, "appsSurface", false))
     property string appsSurfaceSeed: ""
+    property string appsRoleGeneration: ""
     // A scheme the person picks is also their saved preference, so Auto keeps what they last saw instead of an older toggle.
     // After the change has gone out: written from inside it, the config write woke this very binding (a binding loop on
     // every scheme switch).
@@ -66,6 +67,8 @@ Singleton {
         autoDarkLightMode: wallpaperThemingCfg?.autoDarkLightMode ?? false,
         // Light schemes by another name (iRiS's ink) regenerate nothing.
         familyScheme: ["auto", "dark"].includes(root.familySchemeChoice) ? root.familySchemeChoice : "light",
+        preferredDarkMode: root.familySchemeChoice === "auto" && !(wallpaperThemingCfg?.autoDarkLightMode ?? false)
+            ? (Config.options?.appearance?.customTheme?.darkmode ?? true) : null,
         familyAppsSurface: root.familyAppsSurface,
     })
     property string _lastLiveRegenSignature: ""
@@ -73,9 +76,24 @@ Singleton {
     property real _lastRegenTimestamp: 0
     property bool _regenPending: false
     readonly property int _regenCooldownMs: 700
+    readonly property bool autoRegenBlocked: !Config.ready || Config.persistencePending
+        || Wallpapers._applyInProgress || autoRegenProc.running
+    onAutoRegenBlockedChanged: {
+        if (!root.autoRegenBlocked && root._regenPending)
+            Qt.callLater(root.regenerateAutoTheme)
+    }
+
+    Process {
+        id: autoRegenProc
+        onExited: (code, status) => {
+            if (code !== 0)
+                console.warn("[ThemeService] Auto palette generation failed:", code)
+        }
+    }
 
     onCurrentThemeChanged: {
         if (Config.ready) {
+            if (!root.isAutoTheme && autoRegenProc.running) root._regenPending = true
             root._log("[ThemeService] currentTheme changed to:", currentTheme, "- applying");
             Qt.callLater(() => applyCurrentTheme(defaultApplyExternal));
         }
@@ -111,10 +129,6 @@ Singleton {
                 MaterialThemeLoader.applySchemeVariant(seedColor, paletteType, mode)
             } else {
                 ThemePresets.applyPreset(themeId, applyExternal);
-                if (applyExternal && vesktopEnabled) {
-                    root._log("[ThemeService] Manual setTheme requesting Vesktop regeneration")
-                    root._triggerVesktopThemeGeneration()
-                }
             }
         }
         root._log("[ThemeService] setTheme completed");
@@ -130,9 +144,10 @@ Singleton {
                 updates[`appearance.customTheme.${key}`] = colors[key]
         }
         Config.setNestedValues(updates)
-        ThemePresets.applyPreset("custom")
         if (root.currentTheme !== "custom")
             root.setTheme("custom")
+        else
+            ThemePresets.applyPreset("custom")
     }
 
     // ── Global style ────────────────────────────────────────────────────
@@ -238,8 +253,7 @@ Singleton {
         root._log("[ThemeService] Triggering Vesktop theme generation wrapper")
         Qt.callLater(() => {
             Quickshell.execDetached([
-                "bash",
-                Directories.scriptsPath + "/colors/system24_palette.sh"
+                Directories.accelPath, "system24-themegen"
             ]);
         });
     }
@@ -278,10 +292,6 @@ Singleton {
                 }
             } else {
                 ThemePresets.applyPreset(currentTheme, applyExternal);
-                if (applyExternal && vesktopEnabled) {
-                    root._log("[ThemeService] applyCurrentTheme manual branch requesting Vesktop regeneration")
-                    root._triggerVesktopThemeGeneration()
-                }
             }
         }
         root.ready = true;
@@ -289,6 +299,12 @@ Singleton {
 
     function regenerateAutoTheme(): void {
         root._log("[ThemeService] regenerateAutoTheme called");
+        // Do not acknowledge a request until its config is on disk and
+        // the preceding wallpaper/palette job has finished.
+        if (root.isAutoTheme && root.autoRegenBlocked) {
+            root._regenPending = true
+            return
+        }
         const now = Date.now()
         const elapsed = now - root._lastRegenTimestamp
         if (elapsed < root._regenCooldownMs) {
@@ -312,12 +328,12 @@ Singleton {
             // Force full regeneration from wallpaper (includes terminals, GTK, etc)
             const themingPath = Wallpapers.currentThemingWallpaperPath()
             const paletteType = Config.options?.appearance?.palette?.type ?? "auto"
-            const command = [Directories.wallpaperSwitchScriptPath, "--noswitch"]
+            const command = [...Directories.wallpaperSwitchCommand, "--noswitch", "--auto-only"]
             if (paletteType !== "auto")
                 command.push("--type", paletteType)
             if (themingPath && themingPath.length > 0)
                 command.push("--image", themingPath)
-            Quickshell.execDetached(command);
+            autoRegenProc.exec(command)
         } else {
             // For manual presets, re-apply (variant-aware)
             const paletteType = Config.options?.appearance?.palette?.type ?? "auto"
@@ -338,20 +354,23 @@ Singleton {
     function _tryLiveRegenerateFromConfig(): void {
         if (!Config.ready) return
         if (root.liveRegenSignature === root._lastLiveRegenSignature) return
-        // Always track the signature — even when not on auto theme.
-        // Otherwise switching manual→auto sees the stale auto signature
-        // and skips regeneration.
-        root._lastLiveRegenSignature = root.liveRegenSignature
-
-        // Detect family change — switchwall.sh is family-aware so the full
-        // pipeline must re-run even for manual themes (different wallpaper
-        // resolution, different external-app color targets).
+        // Manual presets only need a new application on a family change.
         const familyChanged = root.panelFamily !== root._lastPanelFamily
-        root._lastPanelFamily = root.panelFamily
-
-        if (!isAutoTheme && !familyChanged) return
-        // Skip if a direct Wallpapers.apply() already launched switchwall.sh
-        if (Wallpapers._applyInProgress) return
+        if (!root.isAutoTheme && !familyChanged) {
+            root._lastLiveRegenSignature = root.liveRegenSignature
+            return
+        }
+        // A direct wallpaper apply covers a change of source alone. It
+        // must not swallow a simultaneous scheme, role or target change.
+        if (root.isAutoTheme && Wallpapers._applyInProgress && !familyChanged && root._lastLiveRegenSignature.length > 0) {
+            const previous = JSON.parse(root._lastLiveRegenSignature)
+            const next = JSON.parse(root.liveRegenSignature)
+            previous.themingWallpaperPath = next.themingWallpaperPath
+            if (JSON.stringify(previous) === root.liveRegenSignature) {
+                root._lastLiveRegenSignature = root.liveRegenSignature
+                return
+            }
+        }
         root.regenerateAutoTheme()
     }
 

@@ -122,6 +122,7 @@ Variants {
             // animation, so the hidden Overview resource can settle independently.
             WallpaperCrossfader {
                 id: wallpaper
+                onShowingRequestedChanged: glyphs.pictureInvalidated()
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
                 fillMode: backdropWindow.imageFillMode
@@ -146,6 +147,7 @@ Variants {
             // Always loaded for GIFs: plays when animation enabled, frozen (first frame) when disabled
             AnimatedImage {
                 id: gifWallpaper
+                onStatusChanged: glyphs.pictureInvalidated()
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
                 fillMode: backdropWindow.imageFillMode
@@ -172,6 +174,7 @@ Variants {
             // A disabled animated backdrop is a still image: it renders that image and releases the decoder.
             Image {
                 id: frozenVideoWallpaper
+                onStatusChanged: glyphs.pictureInvalidated()
                 anchors.fill: parent
                 anchors.margins: parent.mediaMargin
                 visible: !backdropWindow.useAuroraStyle && backdropWindow.frozenVideo
@@ -197,13 +200,17 @@ Variants {
             VideoCrossfader {
                 id: backdropVideo
                 anchors.fill: parent
+                mirrorOutput: WallpaperListener.getMonitorName(backdropWindow.modelData)
                 anchors.margins: parent.mediaMargin
                 visible: !backdropWindow.useAuroraStyle && backdropWindow.liveVideo && !(glyphs.active && glyphs.ownSubject)
                 source: visible ? backdropWindow.wallpaperPathRaw : ""
-                decodeHeight: glyphs.item?.readHeight ?? backdropWindow.videoDecodeHeight
+                decodeHeight: glyphs.item?.videoReadHeight ?? backdropWindow.videoDecodeHeight
                 decodeFps: glyphs.item?.readFps ?? 0
+                glyphPlayback: glyphs.active
+                seamlessLoop: !glyphs.active || !!glyphs.options.smoothLoop
                 reportFrames: glyphs.active
                 onFrameShown: glyphs.item?.pictureFrame()
+                onPresentationChanged: glyphs.pictureInvalidated()
                 fillMode: backdropWindow.videoFillMode
                 enableTransitions: false
                 shouldPlay: backdropWindow.mediaPlays
@@ -316,6 +323,7 @@ Variants {
             VideoCrossfader {
                 id: auroraVideoWallpaper
                 anchors.fill: parent
+                mirrorOutput: WallpaperListener.getMonitorName(backdropWindow.modelData)
                 anchors.margins: parent.mediaMargin
                 visible: backdropWindow.useAuroraStyle && backdropWindow.liveVideo
                 source: visible ? backdropWindow.wallpaperPathRaw : ""
@@ -416,7 +424,9 @@ Variants {
         // The glyph wallpaper is the wallpaper here too: the overview's backdrop is the same picture, drawn the same way.
         WallpaperGlyphs {
             id: glyphs
+            cacheWhileIdle: false
             publishPhase: Wallpapers.desktopShowsBackdrop && !Wallpapers.activeOwnBackground
+            pictureTransitioning: backdropVideo.visualTransition
             framed: backdropVideo.visible && backdropVideo.shouldPlay
             anchors.fill: backdropMedia
             picture: backdropWindow.useAuroraStyle ? null : backdropMedia

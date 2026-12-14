@@ -1,276 +1,245 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Shapes
-import Quickshell
-import Quickshell.Io
-import Quickshell.Widgets
 import qs.services
 import qs.modules.common
 import qs.modules.common.widgets
 import qs.modules.common.functions
 
 Flickable {
-    readonly property var root: WelcomeHost.wizard
     id: welcomeFlickable
-    width: root.stepWidth
+    readonly property var root: WelcomeHost.wizard
+    // At high scale, keep the family choices and accessibility controls above the fold.
+    // Preview still reveals the full desktop even when there is no room for a miniature.
+    readonly property bool shortView: height < 385 && width >= 490
+    readonly property bool split: !shortView && width >= 760 && width > height * 1.5
+    readonly property bool narrow: split || (!shortView && width < 650)
+    readonly property int gap: welcomeFlickable.root.compact ? 12 : 16
+    readonly property int room: Math.max(154, height - topMargin - bottomMargin - tools.implicitHeight - gap)
+    readonly property int rows: Math.max(1, Math.ceil(Plugins.families.length / families.columns))
+    readonly property int tileHeight: split ? Math.floor((room - gap * (rows - 1)) / rows)
+        : shortView ? Math.min(172, Math.max(86, Math.floor((room - legend.implicitHeight) / rows - gap)))
+        : narrow ? 108 : Math.min(176, Math.max(110, Math.round(room * 0.28)))
+    width: welcomeFlickable.root.stepWidth
     contentHeight: welcomeColumn.implicitHeight
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    interactive: contentHeight > height
-    bottomMargin: 18
-    topMargin: Math.max(root.compact ? 8 : 14,
-        Math.min(root.compact ? 20 : 28,
-            Math.round((height - welcomeColumn.implicitHeight - bottomMargin) / 2)))
+    interactive: contentHeight + topMargin + bottomMargin > height
+    topMargin: welcomeFlickable.root.compact ? 8 : 12
+    bottomMargin: 8
 
     ColumnLayout {
         id: welcomeColumn
-        width: parent.width
-        spacing: root.compact ? 14 : 18
+        width: welcomeFlickable.width
+        spacing: welcomeFlickable.gap
 
         GridLayout {
             Layout.fillWidth: true
-            columns: welcomeFlickable.width < 720 ? 1 : 2
-            columnSpacing: root.compact ? 22 : 34
-            rowSpacing: 18
+            columns: welcomeFlickable.split ? 2 : 1
+            columnSpacing: welcomeFlickable.gap * 2
+            rowSpacing: welcomeFlickable.gap
 
             ColumnLayout {
-                visible: !root.familyWelcome?.intro || welcomeFlickable.width >= 720
                 Layout.fillWidth: true
-                Layout.preferredWidth: welcomeFlickable.width < 720
-                    ? welcomeFlickable.width : (welcomeFlickable.width - (root.compact ? 22 : 34)) * root.welcomeIntroShare
-                Layout.alignment: Qt.AlignTop
-                Layout.topMargin: root.compact ? 2 : 6
-                spacing: 10
-
+                Layout.preferredWidth: 3
+                spacing: welcomeFlickable.gap
                 Loader {
-                    Layout.fillWidth: true
-                    active: !!root.familyWelcome?.intro
+                    active: !welcomeFlickable.shortView
                     visible: active
-                    sourceComponent: root.familyWelcome?.intro ?? null
-                }
-
-                RowLayout {
-                    visible: !root.familyWelcome?.intro
                     Layout.fillWidth: true
-                    spacing: 6
-
+                    Layout.preferredHeight: Math.max(152, welcomeFlickable.room - legend.implicitHeight
+                        - welcomeFlickable.gap - (welcomeFlickable.split ? 0 : families.implicitHeight + welcomeFlickable.gap))
+                    sourceComponent: welcomeFlickable.root.familyWelcome?.screenPreview ?? desktop
+                    Component {
+                        id: desktop
+                        WelcomeDesk {
+                            inset: 0
+                            radius: welcomeFlickable.root.welcomePlateRadius
+                        }
+                    }
+                }
+                RowLayout {
+                    id: legend
+                    Layout.fillWidth: true
+                    spacing: 14
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 7
-
-                        InirMark {
-                            implicitSize: root.compact ? 34 : 40
-                            Layout.bottomMargin: 4
-                            ink: root.welcomeOnSurface
-                            accent: root.welcomeAccent
-                        }
-
+                        spacing: 2
                         WelcomeText {
                             Layout.fillWidth: true
-                            text: "iNiR"
-                            font.family: root.welcomeFontExpressive
-                            font.pixelSize: root.compact ? 42 : 54
-                            font.weight: Font.Bold
-                            font.letterSpacing: -0.7
-                            color: root.welcomeOnSurface
+                            text: welcomeFlickable.root.familyTitle
+                            font.family: welcomeFlickable.root.welcomeFontTitle
+                            font.pixelSize: welcomeFlickable.root.welcomeFontSection + 5
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
                         }
-
                         WelcomeText {
                             Layout.fillWidth: true
-                            text: Translation.tr("A complete Niri shell with sensible defaults and room to make it yours.")
-                            font.pixelSize: root.welcomeFontBody
-                            font.weight: Font.Medium
-                            color: root.welcomeSecondaryText
+                            text: Translation.tr(String(Plugins.manifests[welcomeFlickable.root.family]?.tagline ?? ""))
+                            color: welcomeFlickable.root.welcomeSecondaryText
+                            font.pixelSize: welcomeFlickable.root.welcomeFontCaption
                             wrapMode: Text.WordWrap
                         }
                     }
-
-                    MascotImage {
-                        id: welcomeMascot
-                        previewMode: true
-                        pose: "welcome-wave"
-                        visible: status === Image.Ready && welcomeFlickable.width >= 720
-                        Layout.preferredWidth: visible ? (root.compact ? 142 : 176) : 0
-                        Layout.preferredHeight: visible ? (root.compact ? 176 : 214) : 0
-                        Layout.alignment: Qt.AlignBottom
-                    }
-
-                    Item {
-                        visible: welcomeMascot.status !== Image.Ready && welcomeFlickable.width >= 720
-                        Layout.preferredWidth: visible ? (root.compact ? 132 : 166) : 0
-                        Layout.preferredHeight: visible ? (root.compact ? 162 : 194) : 0
-                        Layout.alignment: Qt.AlignBottom
-
-                        MaterialSymbol {
-                            anchors.centerIn: parent
-                            text: "deployed_code"
-                            iconSize: root.compact ? 42 : 50
-                            color: root.welcomeAccent
-                        }
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    visible: !root.familyWelcome?.intro
-                    Layout.topMargin: root.compact ? 8 : 16
-                    spacing: 12
-                    Repeater {
-                        model: [
-                            { icon: "palette", label: Translation.tr("Appearance"), detail: Translation.tr("Style, theme and wallpaper") },
-                            { icon: "dashboard", label: Translation.tr("Desktop"), detail: Translation.tr("Family, bar and dock placement") },
-                            { icon: "tune", label: Translation.tr("Essentials"), detail: Translation.tr("Effects and useful defaults") }
-                        ]
-                        RowLayout {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 10
-                            MaterialSymbol {
-                                Layout.preferredWidth: 24
-                                text: modelData.icon
-                                iconSize: 18
-                                color: root.welcomeAccent
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                WelcomeText {
-                                    text: modelData.label
-                                    font.pixelSize: root.welcomeFontBody
-                                    font.weight: Font.DemiBold
-                                    color: root.welcomeOnSurface
-                                }
-                                WelcomeText {
-                                    Layout.fillWidth: true
-                                    text: modelData.detail
-                                    font.pixelSize: root.welcomeFontCaption
-                                    color: root.welcomeSecondaryText
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
+                    WelcomeActionButton {
+                        label: Translation.tr("Preview")
+                        onClicked: welcomeFlickable.root.previewing = true
                     }
                 }
             }
 
-            PanelSurface {
+            GridLayout {
+                id: families
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.preferredWidth: welcomeFlickable.width < 720
-                    ? welcomeFlickable.width : (welcomeFlickable.width - (root.compact ? 22 : 34)) * (1 - root.welcomeIntroShare)
-                Layout.alignment: Qt.AlignTop
-                implicitHeight: welcomeSetupColumn.implicitHeight + 28
-                surfaceDialect: "material"
-                elevation: 2
-                borderless: root.welcomeBorderless
-                outlined: false
-                radiusOverride: root.welcomePlateRadius
+                Layout.preferredWidth: 2
+                columns: welcomeFlickable.narrow ? 2 : Math.max(1, Plugins.families.length)
+                columnSpacing: welcomeFlickable.gap
+                rowSpacing: welcomeFlickable.gap
+                uniformCellWidths: true
+                Repeater {
+                    id: cards
+                    model: Plugins.families
+                    WelcomePoster {
+                        id: poster
+                        required property int index
+                        required property string modelData
+                        readonly property var manifest: Plugins.manifests[modelData] ?? ({})
+                        Layout.preferredHeight: welcomeFlickable.tileHeight
+                        Layout.preferredWidth: 1
+                        title: String(manifest.name ?? modelData)
+                        form: String(manifest.art ?? "bloom")
+                        selected: welcomeFlickable.root.family === modelData
+                        Accessible.description: Translation.tr(String(manifest.tagline ?? ""))
+                        focusPolicy: selected ? Qt.TabFocus : Qt.NoFocus
+                        onClicked: welcomeFlickable.root.chooseFamily(modelData, poster)
+                        function moveTo(i: int): void {
+                            if (i >= 0 && i < cards.count)
+                                cards.itemAt(i).forceActiveFocus(Qt.TabFocusReason)
+                        }
+                        Keys.onLeftPressed: moveTo(index - 1)
+                        Keys.onRightPressed: moveTo(index + 1)
+                        Keys.onUpPressed: moveTo(index - families.columns)
+                        Keys.onDownPressed: moveTo(index + families.columns)
+                    }
+                }
+            }
+        }
 
-                ColumnLayout {
-                    id: welcomeSetupColumn
+        RowLayout {
+            id: tools
+            Layout.fillWidth: true
+            spacing: welcomeFlickable.gap
+            RippleButton {
+                id: language
+                Layout.maximumWidth: Math.max(110, (welcomeFlickable.width - 2 * tools.spacing) / 2)
+                implicitWidth: languageName.implicitWidth + 80
+                implicitHeight: 42
+                buttonRadius: welcomeFlickable.root.welcomeControlRadius
+                colBackground: welcomeFlickable.root.welcomeSurfaceHighest
+                colBackgroundHover: welcomeFlickable.root.welcomeAccentHover
+                Accessible.name: Translation.tr("Language") + " · " + languageName.text
+                focusRingInward: true
+                onClicked: languages.open()
+                Keys.onReturnPressed: languages.open()
+                Keys.onEnterPressed: languages.open()
+                contentItem: RowLayout {
                     anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 9
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-                        MaterialSymbol {
-                            text: "dashboard"
-                            iconSize: 20
-                            color: root.welcomeAccent
-                        }
-                        WelcomeText {
-                            text: Translation.tr("Desktop family")
-                            font.family: root.welcomeFontTitle
-                            font.pixelSize: root.welcomeFontSection
-                            font.weight: Font.Bold
-                            color: root.welcomeOnSurface
-                        }
-                    }
-
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 8
+                    WelcomeIcon { text: "language"; iconSize: 20 }
                     WelcomeText {
+                        id: languageName
                         Layout.fillWidth: true
-                        text: Translation.tr("You can change this later in Settings.")
-                        font.pixelSize: root.welcomeFontCaption
-                        color: root.welcomeSecondaryText
-                        wrapMode: Text.WordWrap
+                        text: Translation.languageDisplayName(Translation.catalogLocale)
+                        font.pixelSize: welcomeFlickable.root.welcomeFontCaption
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
                     }
-
-                    Repeater {
-                        model: Plugins.families
-                        WelcomeChoiceRow {
+                    WelcomeIcon { text: "keyboard_arrow_down"; iconSize: 18; color: welcomeFlickable.root.welcomeSecondaryText }
+                }
+                Popup {
+                    id: languages
+                    focus: true
+                    modal: true
+                    dim: false
+                    padding: 6
+                    width: Math.min(320, welcomeFlickable.width)
+                    height: Math.min(380, welcomeFlickable.height - language.height - 14, list.contentHeight + 2 * padding)
+                    y: -height - 6
+                    onOpened: {
+                        list.currentIndex = Math.max(0, list.model.indexOf(Config.options.language.ui))
+                        list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+                        list.forceActiveFocus(Qt.TabFocusReason)
+                    }
+                    onClosed: language.forceActiveFocus()
+                    background: Rectangle {
+                        color: welcomeFlickable.root.welcomeSurfaceRaised
+                        radius: welcomeFlickable.root.welcomePlateRadius
+                    }
+                    contentItem: ListView {
+                        id: list
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: ["auto"].concat(Translation.allAvailableLanguages)
+                        ScrollBar.vertical: StyledScrollBar {}
+                        function choose(code: string): void {
+                            languages.close()
+                            Config.setNestedValue("language.ui", code)
+                        }
+                        Keys.onReturnPressed: choose(model[currentIndex])
+                        Keys.onEnterPressed: choose(model[currentIndex])
+                        Keys.onSpacePressed: choose(model[currentIndex])
+                        delegate: WelcomeChoiceRow {
+                            required property int index
                             required property string modelData
-                            readonly property var manifest: Plugins.manifests[modelData] ?? ({})
-                            title: String(manifest.name ?? modelData)
-                            detail: Translation.tr(String(manifest.tagline ?? ""))
-                            symbol: String(manifest.icon ?? "deployed_code")
-                            selected: root.family === modelData
-                            onClicked: root.chooseFamily(modelData)
+                            width: list.width
+                            compactRow: true
+                            title: modelData === "auto" ? Translation.tr("Automatic") : Translation.languageDisplayName(modelData)
+                            symbol: "language"
+                            selected: Config.options.language.ui === modelData
+                            Accessible.name: title
+                            activeFocusOnTab: false
+                            focusRingInward: true
+                            focusRingShown: list.activeFocus && list.currentIndex === index
+                            onClicked: list.choose(modelData)
                         }
                     }
-
-                    Item {
-                        Layout.fillHeight: true
-                        Layout.minimumHeight: 4
-                    }
-
-                    Rectangle {
-                        visible: !root.familyWelcome?.intro
+                }
+            }
+            Item { Layout.fillWidth: true }
+            RippleButton {
+                id: motion
+                readonly property bool reduced: Config.options.performance.reduceAnimations
+                implicitHeight: 42
+                implicitWidth: motionText.implicitWidth + 56
+                Layout.maximumWidth: Math.max(96, (welcomeFlickable.width - 2 * tools.spacing) / 2)
+                buttonRadius: welcomeFlickable.root.welcomeControlRadius
+                colBackground: reduced ? welcomeFlickable.root.welcomeAccentContainer : "transparent"
+                colBackgroundHover: welcomeFlickable.root.welcomeAccentHover
+                focusRingInward: true
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: motionText.text
+                Accessible.checked: reduced
+                onClicked: Config.setNestedValue("performance.reduceAnimations", !reduced)
+                Keys.onReturnPressed: click()
+                Keys.onEnterPressed: click()
+                contentItem: RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 8
+                    WelcomeIcon { text: motion.reduced ? "check" : "speed"; iconSize: 20; color: motionText.color }
+                    WelcomeText {
+                        id: motionText
                         Layout.fillWidth: true
-                        implicitHeight: 1
-                        color: ColorUtils.applyAlpha(root.welcomeOutline, 0.34)
-                    }
-
-                    RowLayout {
-                        visible: !root.familyWelcome?.intro
-                        Layout.fillWidth: true
-                        spacing: 10
-
-                        WelcomeText {
-                            text: Translation.tr("Up next")
-                            font.pixelSize: root.welcomeFontMeta
-                            font.weight: Font.DemiBold
-                            color: root.welcomeSecondaryText
-                        }
-
-                        Rectangle {
-                            Layout.preferredWidth: 1
-                            Layout.preferredHeight: 20
-                            color: ColorUtils.applyAlpha(root.welcomeOutline, 0.42)
-                        }
-
-                        Repeater {
-                            model: root.steps.slice(1, 4)
-                            RowLayout {
-                                required property int index
-                                required property var modelData
-                                Layout.fillWidth: true
-                                spacing: 6
-
-                                WelcomeText {
-                                    text: String(index + 2).padStart(2, "0")
-                                    font.family: root.welcomeFontNumbers
-                                    font.pixelSize: root.welcomeFontMeta
-                                    font.weight: Font.DemiBold
-                                    color: root.welcomeAccent
-                                }
-                                MaterialSymbol {
-                                    text: modelData.icon
-                                    iconSize: 16
-                                    color: root.welcomeSecondaryText
-                                }
-                                WelcomeText {
-                                    Layout.fillWidth: true
-                                    text: modelData.title
-                                    font.pixelSize: root.welcomeFontCaption
-                                    font.weight: Font.Medium
-                                    color: root.welcomeOnSurface
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
+                        text: Translation.tr("Reduce animations")
+                        font.pixelSize: welcomeFlickable.root.welcomeFontCaption
+                        font.weight: Font.Medium
+                        color: motion.reduced ? welcomeFlickable.root.welcomeOnAccentContainer : welcomeFlickable.root.welcomeSecondaryText
+                        elide: Text.ElideRight
                     }
                 }
             }

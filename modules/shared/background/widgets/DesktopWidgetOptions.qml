@@ -8,7 +8,7 @@ import qs.modules.common
 import qs.modules.common.widgets
 import qs.services
 import "japaneseTypography/JapaneseTypographyPresets.js" as JapanesePresets
-import "root:modules/common/widgets/GlyphArt.js" as Glyphs
+import "root:modules/common/glyph/GlyphArt.js" as Glyphs
 
 // Every desktop widget's options as rows: Settings and the edit sheets draw them. A widget lists its own in `options` of
 // its widget.json and a family its rows in `widgetOptions` of its plugin.json; this file adds what every widget carries
@@ -444,10 +444,10 @@ QtObject {
         { section: "widgets", group: "Arranging", label: "Grid", path: "background.widgets.editGrid.size", visibleWhen: "background.widgets.editGrid.snap", kind: "range", fallback: 32, min: 8, max: 128, step: 8, unit: " px" },
         { section: "widgets", group: "Arranging", label: "Fade with windows", description: "Widgets fade when windows are open on the workspace.", path: "background.widgets.dynamicOpacity", kind: "range", fallback: 0, min: 0, max: 100, step: 10, unit: " %", zeroLabel: "Off",
             keywords: ["fade", "windows", "opacity", "hide"] },
-        { section: "widgets", group: "Power saving", label: "Enable power saving", path: "background.widgets.powerSaving.enable", kind: "switch", fallback: true, keywords: ["power", "battery", "pause", "energía"] },
-        { section: "widgets", group: "Power saving", label: "Pause on GameMode", tune: true, path: "background.widgets.powerSaving.pauseOnGameMode", visibleWhen: "background.widgets.powerSaving.enable", kind: "switch", fallback: true },
+        { section: "widgets", group: "Power saving", label: "Power saving", path: "background.widgets.powerSaving.enable", kind: "switch", fallback: true, keywords: ["power", "battery", "pause", "energía"] },
+        { section: "widgets", group: "Power saving", label: "Pause in game mode", tune: true, path: "background.widgets.powerSaving.pauseOnGameMode", visibleWhen: "background.widgets.powerSaving.enable", kind: "switch", fallback: true },
         { section: "widgets", group: "Power saving", label: "Pause on fullscreen", tune: true, path: "background.widgets.powerSaving.pauseOnFullscreen", visibleWhen: "background.widgets.powerSaving.enable", kind: "switch", fallback: true },
-        { section: "widgets", group: "Power saving", label: "Pause when windows present", tune: true, path: "background.widgets.powerSaving.pauseWhenWindowsPresent", visibleWhen: "background.widgets.powerSaving.enable", kind: "switch", fallback: false },
+        { section: "widgets", group: "Power saving", label: "Pause while windows are open", tune: true, path: "background.widgets.powerSaving.pauseWhenWindowsPresent", visibleWhen: "background.widgets.powerSaving.enable", kind: "switch", fallback: false },
         { section: "widgets", group: "Power saving", label: "Show paused effect", path: "background.widgets.powerSaving.showPausedEffect", visibleWhen: "background.widgets.powerSaving.enable", kind: "switch", fallback: false, tune: true }
     ]
     readonly property var rows: root.sharedRows.concat(root.widgetRows)

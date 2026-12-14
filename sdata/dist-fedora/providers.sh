@@ -22,27 +22,7 @@ fedora_detect() {
 # Batch check which packages are available from configured repos.
 # Populates the arrays passed as $1 (available) and $2 (missing).
 dnf_pkgs_available_batch() {
-  local -n _avail=$1 _miss=$2
-  shift 2
-  local -a pkgs=("$@")
-  local available_file
-  available_file="$(mktemp)"
-
-  # Use repoquery to get just package names — handles missing packages gracefully.
-  # --qf '%{name}\n': dnf5 does not end each entry with a newline by itself.
-  dnf -q repoquery --qf '%{name}\n' --available "${pkgs[@]}" 2>/dev/null | sort -u > "$available_file" || true
-  # Also include already-installed packages (they're definitely "available").
-  dnf -q repoquery --qf '%{name}\n' --installed "${pkgs[@]}" 2>/dev/null | sort -u >> "$available_file" || true
-  sort -u -o "$available_file" "$available_file"
-
-  for pkg in "${pkgs[@]}"; do
-    if grep -qx "$pkg" "$available_file"; then
-      _avail+=("$pkg")
-    else
-      _miss+=("$pkg")
-    fi
-  done
-  rm -f "$available_file"
+  inir_native_packages fedora true "$1" "$2" "${@:3}"
 }
 
 version_at_least() {
@@ -542,4 +522,17 @@ if ! rpm -q rpmfusion-free-release &>/dev/null; then
   v sudo dnf install -y \
     "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VERSION}.noarch.rpm"
 fi
+}
+
+provider_gpu-screen-recorder() {
+  gsr_compatible && return 0
+  if dnf_pkg_available gpu-screen-recorder; then
+    sudo dnf install $installflags gpu-screen-recorder && gsr_compatible && return 0
+  fi
+  sudo dnf install $installflags gcc git meson ninja-build pkgconf-pkg-config vulkan-headers libcap \
+    'pkgconfig(libavcodec)' 'pkgconfig(libavformat)' 'pkgconfig(libavutil)' 'pkgconfig(libswresample)' 'pkgconfig(libavfilter)' \
+    'pkgconfig(x11)' 'pkgconfig(xcomposite)' 'pkgconfig(xrandr)' 'pkgconfig(xfixes)' 'pkgconfig(xdamage)' 'pkgconfig(libpulse)' \
+    'pkgconfig(libva)' 'pkgconfig(libva-drm)' 'pkgconfig(libdrm)' 'pkgconfig(libcap)' 'pkgconfig(wayland-egl)' \
+    'pkgconfig(wayland-client)' 'pkgconfig(dbus-1)' 'pkgconfig(libpipewire-0.3)' 'pkgconfig(libspa-0.2)' || return 1
+  build_gsr_source
 }

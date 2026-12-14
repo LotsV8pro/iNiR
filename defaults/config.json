@@ -64,6 +64,21 @@
     "appearance": {
         "colorInvert": false,
         "softenColors": true,
+        "imageDust": false,
+        "glyph": {
+            "hand": "auto",
+            "reach": 1.0,
+            "intensity": 1.0,
+            "trail": 1.0,
+            "size": 1.0,
+            "pictures": true,
+            "artwork": true,
+            "gallery": true,
+            "settings": true,
+            "lights": true,
+            "lockScreen": true,
+            "desktop": false
+        },
         "fakeScreenRounding": 0,
         "liquid": {
             "blur": 13,
@@ -238,6 +253,15 @@
         "pauseAnimationOnBattery": true,
         "videoPause": "covered",
         "effects": {
+            "glyphs": {
+                "enable": false,
+                "mode": "classic",
+                "pattern": "auto",
+                "breezeStrength": 85,
+                "breezeWidth": 45,
+                "breezeSize": 100,
+                "breezeSpeed": 100
+            },
             "blurRadius": 22,
             "dim": 0,
             "dynamicDim": 0,
@@ -302,9 +326,10 @@
         },
         "transition": {
             "enable": true,
-            "type": "random",
+            "type": "crossfade",
             "direction": "right",
-            "duration": 800,
+            "duration": 0,
+            "factoryLook": 3,
             "bezier": [
                 0.54,
                 0,
@@ -1047,6 +1072,9 @@
         "launchOnStartup": false,
         "loginScreen": "auto",
         "loginStyle": "lens",
+        "loginDesigns": {},
+        "loginDrafts": {},
+        "loginPresets": [],
         "enableAnimation": false,
         "security": {
             "requirePasswordToPower": false,
@@ -1425,13 +1453,13 @@
     },
     "sounds": {
         "battery": false,
-        "notifications": true,
+        "notifications": false,
         "pomodoro": false,
-        "pack": "auto",
-        "steps": 1,
+        "pack": "orbit",
+        "steps": 2,
         "timer": false,
         "volume": 0.5,
-        "session": true,
+        "session": false,
         "ui": false,
         "uiVolume": 0.6,
         "events": {
@@ -1489,20 +1517,22 @@
         "showNotifications": true,
         "savePath": "",
         "qualityPreset": "balanced",
-        "videoCodec": "libx264",
+        "recorderBackendVersion": 1,
+        "videoCodec": "auto",
+        "videoQuality": "high",
+        "bitrateMode": "qp",
+        "frameRateMode": "vfr",
         "audioCodec": "aac",
         "accelerationMode": "auto",
-        "hardwareDevice": "/dev/dri/renderD128",
         "fps": 60,
         "videoBitrateKbps": 12000,
         "audioBitrateKbps": 192,
+        "audioMode": "system",
         "audioSource": "",
-        "audioBackend": "",
-        "audioSampleRate": 48000,
+        "systemAudioSource": "",
+        "microphoneSource": "",
+        "recordingNameFormat": "recording_%Y-%m-%d_%H.%M.%S",
         "pixelFormat": "yuv420p",
-        "preset": "veryfast",
-        "crf": 21,
-        "vaapiFilter": "scale_vaapi=format=nv12:out_range=full",
         "enableFallback": true,
         "discordCompress": {
             "enabled": false,
@@ -1707,7 +1737,10 @@
                 "screenshot",
                 "terminal",
                 "settings",
-                "restart"
+                "restart",
+                "poweroff",
+                "reboot",
+                "logout"
             ]
         },
         "dock": {
@@ -1804,6 +1837,7 @@
             "darkStyle": "style",
             "followTheme": true,
             "materialForApps": true,
+            "pureBlackApps": false,
             "accentForApps": true,
             "tune": {
                 "dark": {
@@ -1826,7 +1860,7 @@
                 }
             },
             "expandedRadius": 22,
-            "factoryLook": 4,
+            "factoryLook": 5,
             "preset": "iris",
             "morph": "direct",
             "tint": 0,
@@ -1841,14 +1875,14 @@
             "settingsNav": [
                 "hub",
                 "look",
+                "notifications",
+                "compositor",
                 "islandDock",
                 "desk",
-                "compositor",
-                "tools",
-                "media",
-                "notifications",
                 "devices",
                 "lockLogin",
+                "tools",
+                "media",
                 "foot"
             ],
             "settingsAside": [
@@ -1882,6 +1916,7 @@
             "design": "iris",
             "glass": {
                 "mode": "off",
+                "fillStyle": "adaptive",
                 "tint": 58,
                 "blur": 100,
                 "edgeLight": 14,
@@ -1889,7 +1924,8 @@
                 "edgeColour": "scene"
             },
             "theme": {
-                "surface": "black",
+                "surface": "wallpaper",
+                "designSurface": "design",
                 "fill": 100,
                 "lines": 100,
                 "contrast": 100,
@@ -2078,6 +2114,16 @@
             "hoverExpand": true,
             "hoverDelay": 300,
             "pageWidth": 440,
+            "expandedLayout": "pages",
+            "dashboardWidth": 840,
+            "dashboardCards": [
+                "weather",
+                "profile",
+                "clock",
+                "calendar",
+                "resources",
+                "media"
+            ],
             "navItems": [
                 "media",
                 "activity",
@@ -2247,7 +2293,7 @@
             "pinned": []
         },
         "player": {
-            "roundCover": false,
+            "cover": "melt",
             "artworkBackground": true,
             "bubbleOpens": "card",
             "cardPinned": false,
@@ -2654,7 +2700,8 @@
     },
     "waffles": {
         "settings": {
-            "useMaterialStyle": false
+            "useMaterialStyle": false,
+            "navigation": "auto"
         },
         "modules": {
             "sidebarLeft": false,
@@ -2773,7 +2820,7 @@
         },
         "bar": {
             "bottom": true,
-            "floating": true,
+            "floating": false,
             "iconSize": 26,
             "leftAlignApps": false,
             "monochromeIcons": false,
@@ -2830,7 +2877,10 @@
         },
         "startMenu": {
             "sizePreset": "normal",
-            "scale": 1
+            "scale": 1,
+            "layout": "balanced",
+            "columns": 6,
+            "showLabels": true
         },
         "widgetsPanel": {
             "showDateTime": true,
@@ -2876,7 +2926,7 @@
             },
             "clock": {
                 "style": "default",
-                "position": "center"
+                "position": "topCenter"
             },
             "notifications": {
                 "enable": false,
@@ -2998,6 +3048,10 @@
     },
     "wallhaven": {
         "enable": true,
+        "sources": [
+            "wallhaven",
+            "live"
+        ],
         "limit": 24,
         "fitMode": "auto",
         "apiKey": ""
@@ -3019,7 +3073,6 @@
         "cookiesPath": "",
         "useManualCookies": false,
         "connected": false,
-        "resolvedBrowserArg": "",
         "audioQuality": "best",
         "normalizeVolume": true,
         "verbose": false,
@@ -3035,7 +3088,7 @@
         "retentionDays": 30
     },
     "material": {
-        "factoryLook": 1,
+        "factoryLook": 2,
         "style": {
             "globalStyle": "material",
             "island": {
@@ -3682,26 +3735,28 @@
             "showPowerButtons": true,
             "appearance": {
                 "density": "comfortable",
+                "layout": "auto",
                 "cardOpacity": 1,
                 "showCardTitles": true
             },
             "subtitle": "",
             "widthRatio": 0.62,
+            "savedLayout": "",
             "layout": {
                 "left": [
                     "welcome",
-                    "clock",
-                    "system",
+                    "calendar",
                     "github"
                 ],
                 "center": [
                     "notifications",
+                    "media",
                     "todo"
                 ],
                 "right": [
-                    "media",
+                    "clock",
                     "weather",
-                    "calendar"
+                    "system"
                 ]
             },
             "github": {
@@ -3711,6 +3766,8 @@
         "settingsUi": {
             "overlayMode": true,
             "easyMode": false,
+            "density": "comfortable",
+            "navigationWidth": "auto",
             "categories": "",
             "overlayAppearance": {
                 "scrimDim": 35,

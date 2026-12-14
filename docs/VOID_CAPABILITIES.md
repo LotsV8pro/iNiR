@@ -14,13 +14,13 @@ What works on Void Linux and how far it was checked. A capability counts as supp
 | Interactive web wallpaper | XBPS `qt6-webengine`, `layer-shell-qt` | VM |
 | Game Mode | Built in | VM. Manual on and off worked. `discover-overlay` is not on Void, so its switch stays hidden. Niri animation switching was not tested |
 | Screenshots | XBPS `grim`, `slurp`, `swappy`, `wl-clipboard`, `jq` | VM |
-| Screen recording | XBPS `wf-recorder`, `ffmpeg`, the PipeWire stack | VM |
+| Screen recording | GPU Screen Recorder (repository or pinned source provider), `ffmpeg`, PipeWire | Physical GPU required; not yet reverified on Void |
 | Clipboard history and paste | XBPS `wl-clipboard`, `cliphist`; pinned ydotool | VM. Superpaste was not tested on its own |
 | Cloudflare WARP | Pinned upstream package, run as an iNiR runit service | VM for install, daemon, socket, version and logging. Account registration, connection and trace are pending |
 | Mission Center | Flathub `io.missioncenter.MissionCenter` | VM |
 | OCR | XBPS Tesseract language packages, pinned vertical models | VM |
 | Themes, icons and cursors | Pinned adw-gtk3, WhiteSur and Capitaine | VM |
-| UI fonts | XBPS `nerd-fonts-ttf`, `noto-fonts-emoji`, `fontconfig`, plus pinned Material Symbols, Roboto Flex, Gabarito, Oxanium and Rubik | VM |
+| UI fonts | XBPS `noto-fonts-emoji`, `fontconfig`, plus pinned JetBrains Mono Nerd Font, Material Symbols, Roboto Flex, Gabarito, Oxanium and Rubik | Prior XBPS profile validated in VM; selective provider tested separately |
 | Darkly style and settings | Pinned Darkly source, built with KDecoration | VM. Style and settings module both installed and linked |
 | Foot terminal theming | XBPS `foot` | VM |
 | Shell desktop parity | XBPS `plasma-integration`, `kf6-syntax-highlighting` | VM. Rendered icons were not confirmed by eye |

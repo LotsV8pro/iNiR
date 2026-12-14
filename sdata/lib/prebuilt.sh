@@ -13,7 +13,8 @@
 
 # the base's pins; a local INIR_PREBUILT_FROM (VMs, before the releases) may carry its own beside the files
 _prebuilt_pins() {
-    local from="${INIR_PREBUILT_FROM#file://}"
+    local from="${INIR_PREBUILT_FROM:-}"
+    from="${from#file://}"
     if [[ -n "${INIR_PREBUILT_FROM:-}" && -f "$from/prebuilt.json" ]]; then
         printf '%s' "$from/prebuilt.json"
     else
@@ -53,136 +54,56 @@ prebuilt_unpinned() {
 # link on another version (an older release, a dev build) or its folder not the pinned sha256. `inir version` reads
 # the same links, so what it calls behind is what `inir update` brings, even with the base already up to date.
 prebuilt_behind() {
-    local home part dest ver file sha repo with have
-    home="$(_prebuilt_home)"
-    while IFS=$'\t' read -r part dest ver file sha repo with; do
-        if [[ -n "$with" ]]; then
-            [[ -f "$home/$dest/$ver/.sha256" && "$(cat "$home/$dest/$ver/.$part.sha256" 2>/dev/null)" != "$sha" ]] &&
-                printf '%s\t%s\t%s\n' "$part" "missing" "$ver"
-            continue
-        fi
-        have="$(readlink "$home/$dest/current" 2>/dev/null)"
-        have="${have##*/}"
-        [[ -z "${INIR_PREBUILT_STORE:-}" || "$(readlink "$home/$dest/$ver")" == "$INIR_PREBUILT_STORE/$dest/$ver" ]] || have="${have:-none} (another build)"
-        [[ "$have" == "$ver" && "$(cat "$home/$dest/$ver/.sha256" 2>/dev/null)" == "$sha" ]] ||
-            printf '%s\t%s\t%s\n' "$part" "${have:-none}" "$ver"
-    done < <(prebuilt_parts)
-    return 0
+    inir_native_cli runtime-bundle behind "$(_prebuilt_pins)"
 }
 
-# prebuilt_pending_addons: the titles of the add-ons this machine takes whose part is there and they are not
-prebuilt_pending_addons() {
+# The marker attests the downloaded archive, not the continued presence of its files.
+_prebuilt_addon_files() {
+    local part="$1" dir="$2"
+    case "$part" in
+        qs-rs-webengine)
+            [[ -s "$dir/qml/QtWebEngine/qmldir" && -s "$dir/qml/QtWebChannel/qmldir" &&
+               -s "$dir/lib/libQt6WebEngineCore.so.6" && -x "$dir/libexec/QtWebEngineProcess" &&
+               -s "$dir/libexec/qt.conf" && -s "$dir/resources/qtwebengine_resources.pak" ]]
+            ;;
+        *) return 0 ;;
+    esac
+}
+_prebuilt_addon_ready() {
+    [[ "$(cat "$2/.$1.sha256" 2>/dev/null)" == "$3" ]] && _prebuilt_addon_files "$1" "$2"
+}
+
+_prebuilt_manifest=""
+prebuilt_fetch() {
+    inir_native_cli runtime-bundle fetch "$(_prebuilt_pins)"
+}
+
+# An interactive add-on install is not an update. Only unpack the requested
+# add-on onto the exact installed, active parent generation; never fetch or
+# replace its parent or unrelated binaries. Package/store builds are read-only.
+prebuilt_fetch_addon() {
+    inir_native_cli runtime-addon install "$(_prebuilt_pins)" "$1"
+}
+
+# Older CLI and bootstrap Doctor use this compatibility action. Never fetch
+# the parent runtime or another ordinary binary when repairing an add-on.
+prebuilt_repair_addons() {
     local home part dest ver file sha repo with
     home="$(_prebuilt_home)"
     while IFS=$'\t' read -r part dest ver file sha repo with; do
         [[ -n "$with" && -f "$home/$dest/$ver/.sha256" ]] || continue
-        [[ "$(cat "$home/$dest/$ver/.$part.sha256" 2>/dev/null)" != "$sha" ]] || continue
-        jq -r --arg p "$part" '.parts[$p].title // $p' "$(_prebuilt_pins)"
+        _prebuilt_addon_ready "$part" "$home/$dest/$ver" "$sha" && continue
+        prebuilt_fetch_addon "$part" || return $?
     done < <(prebuilt_parts)
-}
-
-# _prebuilt_unpack TARBALL DIR SHA PART WITH: a part into DIR whole, beside the old one until it is complete; an add-on
-# over its part's DIR. The sha256 is written last, so a half-done unpack is fetched again.
-_prebuilt_unpack() {
-    local tarball=$1 dir=$2 sha=$3 part=$4 with=$5 x
-    if [[ -n "$with" ]]; then
-        x="${tarball%/*}/x"
-        mkdir -p "$x" && tar -xzf "$tarball" -C "$x" --strip-components=1 --no-same-owner \
-            && cp -a "$x/." "$dir/" && printf '%s\n' "$sha" >"$dir/.$part.sha256"
-        return
-    fi
-    rm -rf "$dir.new" && mkdir -p "$dir.new" \
-        && tar -xzf "$tarball" -C "$dir.new" --strip-components=1 --no-same-owner \
-        && printf '%s\n' "$sha" >"$dir.new/.sha256" \
-        && rm -rf "$dir" && mv "$dir.new" "$dir"
-}
-
-_prebuilt_manifest=""
-# _prebuilt_url PART VERSION FILE REPO
-_prebuilt_url() {
-    local from="${INIR_PREBUILT_FROM:-}" template
-    if [[ -n "$from" ]]; then
-        [[ "$from" == /* ]] && from="file://$from"
-        printf '%s/%s' "${from%/}" "$3"
-        return
-    fi
-    [[ -n "$_prebuilt_manifest" ]] \
-        || _prebuilt_manifest="$(curl -fsSL --retry 2 --max-time 20 "$(jq -r .manifest "$(_prebuilt_pins)")" 2>/dev/null)" \
-        || _prebuilt_manifest="{}"
-    template="$(jq -r --arg p "$1" '.parts[$p] // empty' <<<"$_prebuilt_manifest" 2>/dev/null)"
-    [[ -n "$template" ]] || template="$(jq -r .fallback "$(_prebuilt_pins)")"
-    template="${template//\{repo\}/$4}"
-    template="${template//\{version\}/$2}"
-    printf '%s' "${template//\{file\}/$3}"
-}
-
-# prebuilt_fetch: every pinned part unpacked at <dest>/<version>, its sha256 checked; fails on the first miss
-# _prebuilt_link_store PART DEST VERSION SHA256 WITH: the package's build of a part, linked where setup would unpack it
-_prebuilt_link_store() {
-    local part="$1" dest="$2" ver="$3" sha="$4" with="$5" src dir
-    src="$INIR_PREBUILT_STORE/$dest/$ver"
-    dir="$(_prebuilt_home)/$dest/$ver"
-    if [[ -n "$with" ]]; then
-        [[ "$(cat "$src/.$part.sha256" 2>/dev/null)" == "$sha" ]] ||
-            printf '%s is not in this package; the iNiR package option for it adds it\n' \
-                "$(jq -r --arg p "$part" '.parts[$p].title // $p' "$(_prebuilt_pins)")" >&2
-        return 0
-    fi
-    if [[ "$(cat "$src/.sha256" 2>/dev/null)" != "$sha" ]]; then
-        printf '%s %s: the package carries no build of it (%s)\n' "$part" "$ver" "$src" >&2
-        return 1
-    fi
-    [[ "$(readlink "$dir")" == "$src" ]] && return 0
-    mkdir -p "${dir%/*}" && rm -rf "$dir" && ln -s "$src" "$dir"
-}
-prebuilt_fetch() {
-    local home part dest ver file sha repo with dir mark tmp url
-    home="$(_prebuilt_home)"
-    while IFS=$'\t' read -r part dest ver file sha repo with; do
-        dir="$home/$dest/$ver"
-        mark="$dir/.sha256"
-        if [[ -n "$with" ]]; then
-            # over its part's folder, so that part comes first (the pins list it first)
-            [[ -f "$dir/.sha256" ]] || continue
-            mark="$dir/.$part.sha256"
-        fi
-        if [[ -n "${INIR_PREBUILT_STORE:-}" ]]; then
-            _prebuilt_link_store "$part" "$dest" "$ver" "$sha" "$with" || return 1
-            continue
-        fi
-        [[ "$(cat "$mark" 2>/dev/null)" == "$sha" ]] && continue
-        url="$(_prebuilt_url "$part" "$ver" "$file" "$repo")"
-        tmp="$(mktemp -d)" || return 1
-        if curl -fsSL --retry 2 --max-time 900 -o "$tmp/$file" "$url" \
-            && [[ "$(sha256sum "$tmp/$file" | cut -d' ' -f1)" == "$sha" ]] \
-            && _prebuilt_unpack "$tmp/$file" "$dir" "$sha" "$part" "$with"; then
-            rm -rf "$tmp"
-        else
-            rm -rf "$tmp" "$dir.new"
-            printf '%s %s: could not get or verify %s\n' "$part" "$ver" "$url" >&2
-            return 1
-        fi
-    done < <(prebuilt_parts)
+    return 0
 }
 
 # prebuilt_activate: each part's `current` link on its pinned version, accel's hooks, and of the older versions
 # only the one current pointed at before (what a rollback goes back to)
 prebuilt_activate() {
-    local home part dest ver file sha repo with prev old
-    home="$(_prebuilt_home)"
-    while IFS=$'\t' read -r part dest ver file sha repo with; do
-        [[ -z "$with" && -f "$home/$dest/$ver/.sha256" ]] || continue
-        prev="$(readlink "$home/$dest/current" 2>/dev/null)"
-        ln -sfn "$ver" "$home/$dest/current"
-        for old in "$home/$dest"/*/; do
-            old="${old%/}"
-            old="${old##*/}"
-            [[ "$old" == "$ver" || "$old" == "$prev" || "$old" == current ]] || rm -rf "${home:?}/$dest/$old"
-        done
-        [[ "$dest" == accel ]] && prebuilt_accel_hooks
-        [[ "$dest" == files ]] && prebuilt_files_hooks
-    done < <(prebuilt_parts)
-    return 0
+    inir_native_cli runtime-bundle activate "$(_prebuilt_pins)" || return
+    [[ "${INIR_PREBUILT:-1}" == 1 ]] || return 0
+    prebuilt_accel_hooks && prebuilt_files_hooks
 }
 
 _PREBUILT_GO=(inir-washi inir-opencode-themegen inir-vscode-themegen inir-zed-themegen)
@@ -190,40 +111,7 @@ _PREBUILT_GO=(inir-washi inir-opencode-themegen inir-vscode-themegen inir-zed-th
 # prebuilt_accel_hooks: the helpers v2.33 compiled from Go in user/generated/bin run on inir-accel, which proved them
 # byte for byte (a compiled one kept as *.go.bak). Without accel/current it puts the originals back.
 prebuilt_accel_hooks() {
-    local bin gen go
-    bin="$(_prebuilt_home)/accel/current/inir-accel"
-    gen="${XDG_STATE_HOME:-$HOME/.local/state}/quickshell/user/generated/bin"
-    if [[ ! -x "$bin" ]]; then
-        for go in "${_PREBUILT_GO[@]}"; do
-            [[ -L "$gen/$go" && "$(readlink "$gen/$go")" == */accel/current/inir-accel ]] || continue
-            rm -f "$gen/$go"
-            [[ -f "$gen/$go.go.bak" ]] && mv -f "$gen/$go.go.bak" "$gen/$go"
-        done
-        return 0
-    fi
-    mkdir -p "$gen"
-    for go in "${_PREBUILT_GO[@]}"; do
-        [[ -f "$gen/$go" && ! -L "$gen/$go" ]] && mv -f "$gen/$go" "$gen/$go.go.bak"
-        ln -sfn "$bin" "$gen/$go"
-    done
-    return 0
-}
-
-# prebuilt_accel_hooks_ok: the hooks match what is installed (doctor step 13): pointed at accel/current while it is
-# there, none left pointing at it once it went
-prebuilt_accel_hooks_ok() {
-    local bin state go
-    bin="$(_prebuilt_home)/accel/current/inir-accel"
-    state="${XDG_STATE_HOME:-$HOME/.local/state}/quickshell"
-    if [[ -x "$bin" ]]; then
-        for go in "${_PREBUILT_GO[@]}"; do
-            [[ "$(readlink "$state/user/generated/bin/$go")" == "$bin" ]] || return 1
-        done
-        return 0
-    fi
-    for go in "${_PREBUILT_GO[@]/#/user/generated/bin/}"; do
-        [[ "$(readlink "$state/$go")" != */accel/current/inir-accel ]] || return 1
-    done
+    inir_native_cli integration accel-hooks
 }
 
 # prebuilt_files_hooks: links ~/.local/bin/inir-files and installs the .desktop entry without overriding a local
@@ -334,22 +222,13 @@ shell_qs_own_qt() {
 
 # prebuilt_links / prebuilt_restore_links FILE: the current links, saved with a snapshot and put back with it
 prebuilt_links() {
-    local dest
-    while read -r dest; do
-        printf '%s %s\n' "$dest" "$(readlink "$(_prebuilt_home)/$dest/current" 2>/dev/null)"
-    done < <(jq -r '[.parts[].dest] | unique[]' "$(_prebuilt_pins)")
+    inir_native_cli runtime-bundle links "$(_prebuilt_pins)"
+}
+# Validate every target before changing any link. Absolute development overrides
+# are valid too; a missing pinned runtime must not silently erase current.
+prebuilt_validate_links() {
+    inir_native_cli runtime-bundle validate-links "$(_prebuilt_pins)" "$1"
 }
 prebuilt_restore_links() {
-    local dest target home
-    home="$(_prebuilt_home)"
-    [[ -f "$1" ]] || return 0
-    while read -r dest target; do
-        if [[ -n "$target" && -d "$home/$dest/$target" ]]; then
-            ln -sfn "$target" "$home/$dest/current"
-        else
-            rm -f "$home/$dest/current"
-        fi
-    done <"$1"
-    prebuilt_accel_hooks
-    prebuilt_files_hooks
+    inir_native_cli runtime-bundle restore-links "$(_prebuilt_pins)" "$1" && prebuilt_accel_hooks && prebuilt_files_hooks
 }

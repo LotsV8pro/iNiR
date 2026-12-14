@@ -303,6 +303,27 @@ Singleton {
     property string desktopShelfPage: ""
     property bool shellLayoutEditMode: false
 
+    // A desktop selection belongs to an output, not to the fallback screen.
+    // Hot-unplug must not leave the editor handling keys for a missing widget
+    // or restore an old inspector when that monitor is connected again.
+    function reconcileDesktopSelection(): void {
+        if (!root.selectedDesktopWidget && !root.selectedDesktopItem && !root.desktopWidgetQuickControls)
+            return
+        const outputs = root.connectedOutputNames([])
+        const disconnected = key => {
+            const separator = key.indexOf("::")
+            return separator >= 0 && !outputs.includes(key.slice(0, separator))
+        }
+        if (disconnected(root.selectedDesktopWidget)) root.selectedDesktopWidget = ""
+        if (disconnected(root.selectedDesktopItem)) root.selectedDesktopItem = ""
+        if (disconnected(root.desktopWidgetQuickControls)) root.desktopWidgetQuickControls = ""
+    }
+
+    Connections {
+        target: Quickshell
+        function onScreensChanged(): void { root.reconcileDesktopSelection() }
+    }
+
     function setWidgetEditMode(enabled: bool): void {
         if (enabled) {
             shellLayoutEditMode = false
@@ -452,6 +473,8 @@ Singleton {
         let name = ""
         if (CompositorService.isNiri)
             name = NiriService.currentOutput ?? ""
+        else if (CompositorService.isJay)
+            name = CompositorService.jayFocusedOutput
         return Quickshell.screens.find(screen => (screen?.name ?? "") === name)
             ?? root.primaryScreen
             ?? Quickshell.screens[0]

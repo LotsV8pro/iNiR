@@ -11,6 +11,7 @@ import qs.services.deferred
 import qs.modules.common
 import qs.modules.common.widgets
 import qs.modules.common.functions
+import qs.modules.common.glyph
 import qs.modules.shared.background.widgets.clock as BackgroundClock
 import Quickshell
 import Quickshell.Services.SystemTray
@@ -97,6 +98,14 @@ MouseArea {
             xScale: root.blurEnabled ? root.blurZoom : 1
             yScale: root.blurEnabled ? root.blurZoom : 1
         }
+    }
+    GlyphField {
+        surface: "lockScreen"
+        anchors.fill: parent
+        source: backgroundWallpaper
+        tracker: root
+        active: !root.blurEnabled && backgroundWallpaper.visible
+        reach: 150
     }
 
     Image {
@@ -1571,7 +1580,7 @@ MouseArea {
                                 }
                             }
                             iconSize: 20
-                            color: root._zzz ? Appearance.zzz.onSticker : Appearance.colors.colOnPrimary
+                            color: root._zzz ? Appearance.zzz.inkOnSticker : Appearance.colors.colOnPrimary
                         }
                         
                         MouseArea {
@@ -2080,7 +2089,7 @@ MouseArea {
             text: lockBtn.icon
             iconSize: 22
             color: root._zzz
-                ? (lockBtn.toggled ? Appearance.zzz.onSticker : Appearance.zzz.onColor)
+                ? (lockBtn.toggled ? Appearance.zzz.inkOnSticker : Appearance.zzz.onColor)
                 : root.editorial
                     ? (lockBtn.toggled ? Appearance.editorial.accentInk : Appearance.editorial.ink)
                     : (lockBtn.toggled ? Appearance.colors.colOnPrimary : Appearance.colors.colOnSurface)

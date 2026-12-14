@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Bluetooth
 import qs.modules.common
+import qs.modules.common.functions
 import qs.services
 
 /**
@@ -216,33 +217,74 @@ Singleton {
     property bool udevAvailable: false
     property var _shownUsb: null
     property var _shownDrives: null
-    // A monitor left by a previous shell instance or a reload keeps running on its own.
-    Process {
-        id: udevCleanup
-        running: root.allows("usb") || root.allows("drives")
-        command: ["pkill", "-f", "^(/usr/bin/)?udevadm monitor --udev --subsystem-match=usb/usb_device --subsystem-match=block$"]
-        onExited: udevProbe.running = true
-    }
-    Component.onDestruction: udevMonitor.running = false
-    Process {
-        id: udevProbe
-        command: ["sh", "-c", "command -v udevadm >/dev/null && command -v lsblk >/dev/null"]
-        onExited: code => {
-            root.udevAvailable = code === 0
-            if (!root.udevAvailable) return
+    // Privacy needs hotplug even if connection notifications are disabled.
+    readonly property bool cameraWanted: Config.ready && Plugins.flag(Plugins.active, "cameraWatch")
+    readonly property bool connectionWanted: root.allows("usb") || root.allows("drives")
+    readonly property bool udevWanted: root.connectionWanted || root.cameraWanted
+    signal videoDevicesChanged()
+    property bool _udevDestroying: false
+    onConnectionWantedChanged: {
+        if (root.connectionWanted && udevMonitor.running) {
             usbRead.running = true
             drivesRead.running = true
+        } else if (!root.connectionWanted) {
+            usbSettle.stop()
+            drivesSettle.stop()
+            usbRead.running = false
+            drivesRead.running = false
+            root._shownUsb = null
+            root._shownDrives = null
         }
+    }
+    onUdevWantedChanged: {
+        if (!root.udevWanted) {
+            root.udevAvailable = false
+            udevRetry.stop()
+            udevMonitor.running = false
+            root._shownUsb = null
+            root._shownDrives = null
+        }
+    }
+    Component.onDestruction: {
+        root._udevDestroying = true
+        udevRetry.stop()
+        udevMonitor.running = false
+    }
+    Process {
+        id: udevProbe
+        running: root.udevWanted
+        command: ["sh", "-c", "command -v udevadm >/dev/null"]
+        onExited: code => {
+            if (!root.udevWanted || root._udevDestroying) return
+            root.udevAvailable = code === 0
+            if (!root.udevAvailable) return
+            udevMonitor.running = true
+        }
+    }
+    Timer {
+        id: udevRetry
+        interval: 1500
+        onTriggered: if (root.udevWanted && root.udevAvailable && !root._udevDestroying) udevMonitor.running = true
     }
     Process {
         id: udevMonitor
-        running: root.udevAvailable && (root.allows("usb") || root.allows("drives"))
-        command: ["udevadm", "monitor", "--udev", "--subsystem-match=usb/usb_device", "--subsystem-match=block"]
+        running: false
+        command: ShellExec.parentBoundArgs(["udevadm", "monitor", "--udev", "--subsystem-match=usb/usb_device", "--subsystem-match=block", "--subsystem-match=video4linux"])
+        onStarted: {
+            // Rebuild snapshots after an outage, not only after the first probe.
+            if (root.connectionWanted) {
+                usbRead.running = true
+                drivesRead.running = true
+            }
+            if (root.cameraWanted) root.videoDevicesChanged()
+        }
+        onRunningChanged: if (!running && root.udevWanted && root.udevAvailable && !root._udevDestroying) udevRetry.restart()
         stdout: SplitParser {
             onRead: line => {
                 if (!/\s(add|remove)\s/.test(line)) return
-                if (/\(usb\)\s*$/.test(line)) usbSettle.restart()
-                else if (/\(block\)\s*$/.test(line)) drivesSettle.restart()
+                if (/\(usb\)\s*$/.test(line) && root.connectionWanted) usbSettle.restart()
+                else if (/\(block\)\s*$/.test(line) && root.connectionWanted) drivesSettle.restart()
+                else if (/\(video4linux\)\s*$/.test(line) && root.cameraWanted) root.videoDevicesChanged()
             }
         }
     }
@@ -252,6 +294,7 @@ Singleton {
         command: [Directories.scriptsPath + "/lib/accel-run", "usb-snapshot"]
         stdout: StdioCollector {
             onStreamFinished: {
+                if (!root.connectionWanted) return
                 let list = []
                 try { list = JSON.parse(text).devices ?? [] } catch (e) { return }
                 const now = {}
@@ -292,6 +335,7 @@ Singleton {
         command: ["lsblk", "-J", "-b", "-o", "PATH,PKNAME,LABEL,SIZE,RM,HOTPLUG,TYPE,VENDOR,MODEL,TRAN"]
         stdout: StdioCollector {
             onStreamFinished: {
+                if (!root.connectionWanted) return
                 let devices = []
                 try { devices = JSON.parse(text).blockdevices ?? [] } catch (e) { return }
                 const disks = {}

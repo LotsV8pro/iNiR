@@ -6,7 +6,7 @@ import qs.modules.common.functions
 import qs.services
 
 /**
- * Thumbnail image. It currently generates to the right place at the right size, but does not handle metadata/maintenance on modification.
+ * Thumbnail image backed by the shared, batched Freedesktop cache validator.
  * See Freedesktop's spec: https://specifications.freedesktop.org/thumbnail-spec/thumbnail-spec-latest.html
  */
 StyledImage {
@@ -29,20 +29,15 @@ StyledImage {
         if (sourcePath.length === 0) return ""
         if (root._ownsStill) return Wallpapers.videoFramePath(sourcePath)
 
-        let cleanPath = FileUtils.trimFileProtocol(String(sourcePath ?? ""))
-        if (!cleanPath.startsWith("/"))
-            cleanPath = Quickshell.env("PWD") + "/" + cleanPath
-
-        const encodedParts = cleanPath.split("/").map(part => {
-            return encodeURIComponent(part).replace(/[!'()*]/g, function(c) {
-                return '%' + c.charCodeAt(0).toString(16)
-            })
-        })
-
-        const md5Hash = Qt.md5("file://" + encodedParts.join("/"))
-        return `${Directories.genericCache}/thumbnails/${thumbnailSizeName}/${md5Hash}.png`
+        return FileUtils.fileUrl(Wallpapers.getExpectedThumbnailPath(sourcePath, thumbnailSizeName))
     }
-    source: resolvedThumbnailSource
+    property string _cacheRevision: ""
+    readonly property int sourceRevision: Wallpapers.fileRevisions[FileUtils.trimFileProtocol(root.sourcePath)] ?? 0
+    onSourceRevisionChanged: reloadDelay.restart()
+    Timer { id: reloadDelay; interval: 0; onTriggered: root.reloadThumbnail() }
+    source: resolvedThumbnailSource.length && _cacheRevision.length
+        ? FileUtils.fileUrl(FileUtils.trimFileProtocol(resolvedThumbnailSource)) + "#inir-" + _cacheRevision
+        : resolvedThumbnailSource
 
     asynchronous: true
     smooth: true
@@ -65,7 +60,7 @@ StyledImage {
     function _ensureThumbnail() {
         if (!root.generateThumbnail) return
         if (!root.sourcePath || root.sourcePath.length === 0) return
-        if (root._ownsStill) { Wallpapers.ensureVideoFirstFrame(FileUtils.trimFileProtocol(root.sourcePath)); return }
+        if (root._ownsStill) { Wallpapers.ensureVideoThumbnail(FileUtils.trimFileProtocol(root.sourcePath)); return }
         if (Wallpapers.thumbnailBatchCovers(root.sourcePath, root.thumbnailSizeName)) return
         Wallpapers.ensureThumbnailForPath(root.sourcePath, root.thumbnailSizeName)
     }
@@ -82,6 +77,7 @@ StyledImage {
     function _clearResolvedThumbnail() {
         root.thumbnailAvailable = false
         root.resolvedThumbnailSource = ""
+        root._cacheRevision = ""
     }
 
     function reloadThumbnail() {
@@ -92,16 +88,10 @@ StyledImage {
         }
 
         const normalizedThumbnailPath = FileUtils.trimFileProtocol(root.thumbnailPath)
-        if (Wallpapers.hasKnownThumbnail(normalizedThumbnailPath)) {
-            root._pendingCheck = ""
-            root.thumbnailAvailable = true
-            root.resolvedThumbnailSource = root.thumbnailPath
-            return
-        }
-
-        root._clearResolvedThumbnail()
+        if (FileUtils.trimFileProtocol(root.resolvedThumbnailSource) !== normalizedThumbnailPath)
+            root._clearResolvedThumbnail()
         root._pendingCheck = normalizedThumbnailPath
-        Wallpapers.requestThumbnailCheck(normalizedThumbnailPath)
+        Wallpapers.requestThumbnailCheck(normalizedThumbnailPath, FileUtils.trimFileProtocol(root.sourcePath))
     }
 
     onStatusChanged: {
@@ -140,6 +130,10 @@ StyledImage {
             if (Qt.resolvedUrl(root.sourcePath) !== Qt.resolvedUrl(filePath)) return
             root.reloadThumbnail()
         }
+        function onThumbnailRefreshRequested(): void {
+            if (root.visible && root.sourcePath.length > 0 && root._pendingCheck.length === 0)
+                root.reloadThumbnail()
+        }
         function onThumbnailsChecked(found) {
             const checked = root._pendingCheck
             if (checked.length === 0 || found[checked] === undefined) return
@@ -150,8 +144,11 @@ StyledImage {
             }
             if (found[checked]) {
                 root.thumbnailAvailable = true
+                root._cacheRevision = typeof found[checked] === "string" ? found[checked]
+                    : "legacy-" + (root._ownsStill ? Wallpapers.stillRevision(root.sourcePath) : root.sourceRevision)
                 root.resolvedThumbnailSource = root.thumbnailPath
             } else {
+                root._clearResolvedThumbnail()
                 root._ensureThumbnail()
             }
         }

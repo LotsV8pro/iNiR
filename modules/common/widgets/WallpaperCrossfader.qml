@@ -6,6 +6,7 @@ import QtQuick.Effects
 import qs.modules.common
 import qs.modules.common.functions
 import qs.services
+import "../functions/WallpaperTransitions.js" as TransitionPolicy
 
 Item {
     id: root
@@ -16,21 +17,27 @@ Item {
     property bool hold: false
     // A video or a format Qt cannot read shows its still; until there is one, what shows stays. A file that changed
     // under the same name (Wallpapers.fileRevisions) loads again with the usual transition.
-    readonly property string _file: Wallpapers.stillPathFor(root.source)
+    // Edit stages can supply stillUrlFor() (a file URL with a numeric cache
+    // revision). Strip only that URL query before resolving the path, never
+    // a literal '?' in a raw filename or an encoded '%3F'.
+    readonly property string _sourcePath: root.source.startsWith("file:")
+        ? root.source.replace(/\?\d+$/, "") : root.source
+    readonly property string _file: Wallpapers.stillPathFor(root._sourcePath)
     readonly property string _wanted: {
         if (root.source === "")
             return ""
         if (root._file === "" || root.hold)
             return internal.displayedSource
-        const revision = Wallpapers.stillRevision(root.source)
-        return revision === 0 ? root._file : root._file + "\n" + revision
+        const revision = Wallpapers.stillRevision(root._sourcePath)
+        const urlRevision = root._sourcePath !== root.source ? root.source.slice(root._sourcePath.length) : ""
+        return revision === 0 && !urlRevision ? root._file : root._file + "\n" + revision + urlRevision
     }
     property int fillMode: Image.PreserveAspectCrop
     property size sourceSize
 
     // Transition config — read from Config with sensible defaults
-    property int transitionBaseDuration: Config.options?.background?.transition?.duration ?? 800
-    property int transitionDuration: Appearance.calcEffectiveDuration(transitionBaseDuration)
+    property int transitionBaseDuration: Wallpapers.configuredTransitionDuration
+    property int transitionDuration: Appearance.calcEffectiveDuration(TransitionPolicy.duration(_activeShader || transitionType, transitionBaseDuration))
     property string transitionType: Config.options?.background?.transition?.type ?? "crossfade"
     property string transitionDirection: Config.options?.background?.transition?.direction ?? "right"
     property bool enableTransitions: Config.options?.background?.transition?.enable ?? true
@@ -55,22 +62,25 @@ Item {
 
     // ── Internal state ─────────────────────────────────────────────────
     property bool _transitioning: false
-    readonly property var shaderTransitionTypes: [
-        "circlePit", "circleSelect", "magic", "Doom", "Peel", "transition",
-        "pixelate", "stripes", "crt", "dissolve", "glitch", "ripple", "shatter",
-        "inirMelt", "inirVeil", "inirFracture", "inirInk", "inirPrism"
-    ]
-    readonly property bool shaderTransitionRequested: isShaderTransitionType(transitionType)
+    readonly property bool visualTransition: root._transitioning
+    readonly property var shaderTransitionTypes: TransitionPolicy.shaders
+    readonly property bool shaderTransitionRequested: !glyphPlayback && isShaderTransitionType(transitionType)
         || String(transitionType ?? "") === "shaderRandom"
     readonly property bool transitionBusy: _transitioning
         || internal.pendingSource !== "" || internal.loadingSource !== ""
     readonly property bool shaderTransitionBusy: shaderTransitionRequested && transitionBusy
     property string _activeShader: ""
+    readonly property size shaderCaptureSize: root.sourceSize.width > 0 && root.sourceSize.height > 0
+        ? Qt.size(Math.max(1, Math.min(Math.ceil(root.width * (root.Window.window?.devicePixelRatio ?? 1)), root.sourceSize.width)),
+            Math.max(1, Math.min(Math.ceil(root.height * (root.Window.window?.devicePixelRatio ?? 1)), root.sourceSize.height)))
+        : Qt.size(0, 0)
     readonly property bool _shaderRequestedActive: _transitioning && _activeShader !== ""
     readonly property bool _shaderRenderActive: _shaderRequestedActive
         && shaderTransition.shaderReady && shaderTransition.shaderPresented
-    readonly property bool _canTransition: enableTransitions && Appearance.animationsEnabled && _normalizedTransitionType(transitionType) !== "none"
-    readonly property string _effectiveType: _canTransition ? _normalizedTransitionType(transitionType) : "none"
+    property bool previewBlend: false
+    property bool glyphPlayback: Wallpapers.glyphs
+    readonly property bool _canTransition: enableTransitions && (!glyphPlayback || previewBlend) && Appearance.animationsEnabled && _normalizedTransitionType(transitionType) !== "none"
+    readonly property string _effectiveType: !_canTransition ? "none" : glyphPlayback ? "crossfade" : _normalizedTransitionType(transitionType)
     readonly property real _zoomEnterFrom: 1.12
     readonly property real _wipeIncomingParallax: 0.08
     readonly property real _wipeOutgoingParallax: 0.045
@@ -138,16 +148,11 @@ Item {
     }
 
     function isShaderTransitionType(rawType): bool {
-        return shaderTransitionTypes.indexOf(String(rawType ?? "")) >= 0
+        return TransitionPolicy.isShader(String(rawType ?? ""))
     }
 
     function _resolvedShaderName(): string {
-        const raw = String(transitionType ?? "")
-        if (raw === "shaderRandom") {
-            const index = Math.floor(Math.random() * shaderTransitionTypes.length)
-            return shaderTransitionTypes[Math.max(0, Math.min(shaderTransitionTypes.length - 1, index))]
-        }
-        return isShaderTransitionType(raw) ? raw : ""
+        return TransitionPolicy.resolve(String(transitionType ?? ""))
     }
 
     function _startShaderTransitionIfReady(): void {
@@ -167,7 +172,7 @@ Item {
     }
 
     function _primeShaderTexturesForPending(): void {
-        if (!root.shaderTransitionRequested || !root._canTransition) {
+        if (!root.shaderTransitionRequested || !root._canTransition || !internal.displayedSource) {
             root._cancelShaderTexturePrime()
             internal.performSwitch()
             return
@@ -305,7 +310,7 @@ Item {
         from: 0
         to: 1
         duration: root.transitionDuration
-        easing.type: Easing.BezierSpline
+        easing.type: TransitionPolicy.isStudio(root._activeShader) ? Easing.Linear : Easing.BezierSpline
         easing.bezierCurve: root.transitionProgressCurve
         onFinished: root._onTransitionEnd()
     }
@@ -432,7 +437,7 @@ Item {
             if (pendingSource === "" || pendingSource === displayedSource)
                 return
 
-            if (!root._canTransition) {
+            if (!root._canTransition || !displayedSource) {
                 // Ready in the hidden slot: it takes the place at once and the old picture is let go.
                 const shown = activeImage()
                 resetTransition()
@@ -462,7 +467,7 @@ Item {
             if (root._activeShader === "")
                 transitionAnim.restart()
             else {
-                if (shaderTransition.status === ShaderEffect.Compiled) {
+                if (shaderTransition.status !== ShaderEffect.Error) {
                     shaderTransition.shaderReady = true
                     shaderTransition.shaderPresented = true
                 }
@@ -499,6 +504,7 @@ Item {
             internal.loadPending()
     }
 
+    on_CanTransitionChanged: if (!root._canTransition && root._transitioning) root._onTransitionEnd()
     on_WantedChanged: internal.switchTo(root._wanted)
 
     // A transition that never reports its end (a shader that does not present, a clock that stopped) must not hold
@@ -526,7 +532,7 @@ Item {
                 return
             }
 
-            if (shaderTransition.status !== ShaderEffect.Compiled) {
+            if (shaderTransition.status === ShaderEffect.Error) {
                 const win = root.Window.window
                 if (win) win.requestUpdate()
                 return
@@ -887,6 +893,7 @@ Item {
         anchors.fill: parent
         visible: false
         live: root._shaderTexturePrimePending
+        textureSize: root.shaderCaptureSize
         // A settled wallpaper kept two full-screen copies here for good; it only needs them for a transition.
         sourceItem: root._shaderTexturePrimePending || root._shaderRequestedActive ? img0 : null
     }
@@ -896,6 +903,7 @@ Item {
         anchors.fill: parent
         visible: false
         live: root._shaderTexturePrimePending
+        textureSize: root.shaderCaptureSize
         // A settled wallpaper kept two full-screen copies here for good; it only needs them for a transition.
         sourceItem: root._shaderTexturePrimePending || root._shaderRequestedActive ? img1 : null
     }
@@ -923,12 +931,17 @@ Item {
         property var source: fromImage
         property var source1: fromImage
         property var source2: toImage
-        property real time: 0
+        property real time: progress * root.transitionDuration / 1000
         property real progress: root._clamp01(transitionState.progress)
         property real aspectX: width / Math.max(1, height)
         property real aspectY: 1
         property vector2d aspectRatio: Qt.vector2d(aspectX, aspectY)
         property vector2d origin: Qt.vector2d(0.5, 0.5)
+        property vector2d resolution: Qt.vector2d(width, height)
+        property color studioSurface: Appearance.colors.colLayer0Base
+        property color studioSurfaceVariant: Appearance.colors.colLayer2Base
+        property color studioPrimary: Appearance.m3colors.m3primaryContainer
+        property color studioSecondary: Appearance.m3colors.m3secondaryContainer
 
         fragmentShader: root._activeShader !== ""
             ? Qt.resolvedUrl("wallpaperTransitions/" + root._activeShader + ".frag.qsb")
@@ -969,7 +982,6 @@ Item {
         }
         onVisibleChanged: {
             if (!visible) {
-                time = 0
                 shaderReady = false
                 shaderPresented = false
                 return
@@ -985,12 +997,6 @@ Item {
             }
         }
 
-        Timer {
-            interval: 16
-            repeat: true
-            running: root._shaderRenderActive
-            onTriggered: shaderTransition.time += interval / 1000
-        }
     }
 
     Component.onCompleted: {

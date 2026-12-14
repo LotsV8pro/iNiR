@@ -82,6 +82,7 @@ const departures = [
     ["ytmusic.profile", "ytmusic.json"],
     ["ytmusic.resume", "ytmusic.json"],
     ["ytmusic.cache", ""],
+    ["ytmusic.resolvedBrowserArg", ""],
     ["iris.bar.rise", ""]
 ];
 function departing(obj) {
@@ -98,6 +99,15 @@ function drop(obj, path) {
 
 function _isObject(v) {
     return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function _same(a, b) {
+    if (Array.isArray(a) || Array.isArray(b))
+        return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => _same(item, b[i]));
+    if (_isObject(a) || _isObject(b))
+        return _isObject(a) && _isObject(b) && Object.keys(a).length === Object.keys(b).length
+            && Object.keys(a).every(key => _same(a[key], b[key]));
+    return a === b;
 }
 
 function _get(obj, path) {
@@ -264,7 +274,7 @@ function _widgetSizes(obj, fromV2) {
 // Moves the keys of a parsed config.json to their owners in place; true when anything moved.
 // iRiS's factory look moved (one form, a lit card, glass on, then flat again). A file carries the old factory values as written defaults,
 // so those alone change, once (glass turned off later must stay off), and a value someone chose stays.
-const factoryLook = 4;
+const factoryLook = 5;
 // [since, path, old factory value, new one, only from]: each step runs once, so a value picked after it stays; a step
 // with "only from" moves only files that already took that step, whose value came from our own factory.
 const factoryValues = [
@@ -281,13 +291,19 @@ const factoryValues = [
     [4, "iris.appearance.glass.mode", "wallpaper", "off", 1],
     // The microphone's screen glow is the person's to turn on: on every call it lit the whole screen (his 11-07).
     [4, "iris.bar.activities.micGlow", true, false],
+    [5, "iris.desktopMenu.items", ["widgets", "customize", "screenshot", "terminal", "settings", "restart"],
+        ["widgets", "customize", "screenshot", "terminal", "settings", "restart", "poweroff", "reboot", "logout"]],
 ];
 function _factoryLook(obj) {
     if (!_isObject(_get(obj, "iris.appearance"))) return false;
     const at = Number(_get(obj, "iris.appearance.factoryLook") ?? 0);
     if (at >= factoryLook) return false;
-    for (const [since, path, before, after, from] of factoryValues)
-        if (since > at && at >= (from ?? 0) && _get(obj, path) === before) _set(obj, path, after);
+    for (const [since, path, before, after, from] of factoryValues) {
+        const value = _get(obj, path);
+        if (since > at && at >= (from ?? 0)
+                && (Array.isArray(before) ? Array.isArray(value) && JSON.stringify(value) === JSON.stringify(before) : value === before))
+            _set(obj, path, after);
+    }
     if (at < 1) {
         // The glass edge's own width became every body's rim; 1.5 was its factory value.
         const width = _get(obj, "iris.appearance.glass.edgeWidth");
@@ -301,9 +317,19 @@ function _factoryLook(obj) {
 // Material's and NiHiL's factory values that moved, on iRiS's terms above: the old factory value alone changes, once.
 // Each slot's schema declares its `factoryLook` at the last step, so a fresh file never takes one.
 const slotFactoryValues = {
+    "background.transition": [[1, "background.transition.duration", 800, 0],
+        [2, "background.transition.type", "slatTurn", "editorialFolio"],
+        [2, "background.transition.type", "sunlitArcade", "editorialAperture"],
+        [2, "background.transition.type", "paperHeart", "editorialDiptych"],
+        [3, "background.transition.type", "editorialFolio", "cropRelay"],
+        [3, "background.transition.type", "editorialAperture", "softWarp"],
+        [3, "background.transition.type", "editorialDiptych", "photoCutout"]],
     "material": [
         // The left sidebar's widgets sat 8 px apart and read cramped (his 11-12).
         [1, "material.sidebar.widgets.spacing", 8, 24],
+        [2, "material.dashboard.layout",
+            { left: ["welcome", "clock", "system", "github"], center: ["notifications", "todo"], right: ["media", "weather", "calendar"] },
+            { left: ["welcome", "calendar", "github"], center: ["notifications", "media", "todo"], right: ["clock", "weather", "system"] }],
     ],
     "nihil": [
         // The wheel over an app in the dock or the dash walks through its windows (his 12-03); it switched workspaces.
@@ -319,7 +345,7 @@ function _slotFactoryLook(obj) {
         const at = Number(_get(obj, slot + ".factoryLook") ?? 0);
         if (at >= last) continue;
         for (const [since, path, before, after] of steps)
-            if (since > at && _get(obj, path) === before) _set(obj, path, after);
+            if (since > at && _same(_get(obj, path), before)) _set(obj, path, JSON.parse(JSON.stringify(after)));
         _set(obj, slot + ".factoryLook", last);
         changed = true;
     }
@@ -388,6 +414,15 @@ function _withdrawn(obj) {
     return changed;
 }
 
+// The round-cover switch became one choice with the cover that comes apart toward the words; round stays round.
+function _coverShape(obj) {
+    const round = _get(obj, "iris.player.roundCover");
+    if (round === undefined) return false;
+    if (round === true) _set(obj, "iris.player.cover", "round");
+    _remove(obj, "iris.player.roundCover");
+    return true;
+}
+
 // "Dodge windows" (dock shown on an empty workspace under Hover) was what "Show on desktop" already does: it turns
 // that switch on and goes.
 function _dodgeWindows(obj) {
@@ -437,17 +472,23 @@ function _honestWidgets(obj) {
 
 // The system sound theme (pack "classic", per-event names such as "message-new-instant") left the shell: every sound
 // is one of ours. Step 1 moves a file off it once, onto Aurora, so a pack of yours chosen later for an event stays.
-const soundSteps = 1;
+// Step 2 turns the factory's alerts and session chimes off and moves "auto" to Orbit.
+const soundSteps = 2;
 function _ownSounds(obj) {
     if (!_isObject(obj.sounds)) obj.sounds = {};
     const sounds = obj.sounds;
-    if (Number(sounds.steps ?? 0) >= soundSteps) return false;
-    if (sounds.pack === undefined || sounds.pack === "classic") sounds.pack = "auto";
-    if (_isObject(sounds.events))
-        for (const [event, value] of Object.entries(sounds.events))
-            if (typeof value === "string" && value !== "" && !value.startsWith("/") && !value.startsWith("file://"))
-                sounds.events[event] = "";
-    delete sounds.theme;
+    const taken = Number(sounds.steps ?? 0);
+    if (taken >= soundSteps) return false;
+    if (taken < 1) {
+        if (_isObject(sounds.events))
+            for (const [event, value] of Object.entries(sounds.events))
+                if (typeof value === "string" && value !== "" && !value.startsWith("/") && !value.startsWith("file://"))
+                    sounds.events[event] = "";
+        delete sounds.theme;
+    }
+    if (["auto", "classic", undefined].includes(sounds.pack)) sounds.pack = "orbit";
+    sounds.notifications = false;
+    sounds.session = false;
     sounds.steps = soundSteps;
     return true;
 }
@@ -505,6 +546,28 @@ function _familyDesktops(obj) {
     return true;
 }
 
+// Step 1: move the recorder from FFmpeg-specific controls to the GPU recorder.
+function _gpuRecorder(obj) {
+    const r = obj.screenRecord;
+    if (!_isObject(r) || Number(r.recorderBackendVersion ?? 0) >= 1) return false;
+    const old = String(r.videoCodec ?? "libx264");
+    const codec = old.replace(/_(vaapi|nvenc)$/, "");
+    r.videoCodec = old === "libx264" ? (["cpu", "software"].includes(r.accelerationMode) ? "h264" : "auto")
+        : old === "libx265" ? "hevc" : ["h264", "hevc", "av1", "auto"].includes(codec) ? codec : "auto";
+    if (r.audioCodec === "libopus") r.audioCodec = "opus";
+    const profiles = {compact:"medium", balanced:"high", quality:"very_high", master:"ultra"};
+    const crf = Number(r.crf ?? 23);
+    if (r.videoQuality === undefined)
+        r.videoQuality = profiles[r.qualityPreset] ?? (crf <= 16 ? "ultra" : crf <= 20 ? "very_high" : crf <= 25 ? "high" : "medium");
+    if (r.bitrateMode === undefined)
+        r.bitrateMode = r.qualityPreset === "custom" && /_(vaapi|nvenc)$/.test(old) ? "cbr" : "qp";
+    if (r.frameRateMode === undefined) r.frameRateMode = "vfr";
+    for (const key of ["hardwareDevice", "audioBackend", "audioSampleRate", "preset", "crf", "vaapiFilter"])
+        delete r[key];
+    r.recorderBackendVersion = 1;
+    return true;
+}
+
 function migrate(obj) {
     if (!_isObject(obj)) return false;
     const fromV2 = Number(_get(obj, "iris.appearance.factoryLook") ?? 0) < 1;
@@ -513,11 +576,13 @@ function migrate(obj) {
     changed = _widgetSizes(obj, fromV2) || changed;
     changed = _onePlace(obj) || changed;
     changed = _withdrawn(obj) || changed;
+    changed = _coverShape(obj) || changed;
     changed = _customToBase(obj) || changed;
     changed = _honestWidgets(obj) || changed;
     changed = _ownSounds(obj) || changed;
     changed = _factoryPanels(obj) || changed;
     changed = _familyDesktops(obj) || changed;
+    changed = _gpuRecorder(obj) || changed;
     for (const [from, to] of moves) {
         const value = _get(obj, from);
         if (value === undefined) continue;

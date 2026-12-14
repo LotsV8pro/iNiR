@@ -105,9 +105,7 @@ if [[ -n "${ONLY_MISSING_DEPS:-}" ]]; then
     esac
 
     if ! command -v yay >/dev/null 2>&1 && ! command -v paru >/dev/null 2>&1; then
-      log_warning "No AUR helper found"
-      showfun install-yay
-      v install-yay
+      v provider_aur-helper
     fi
 
     if command -v yay >/dev/null 2>&1; then
@@ -318,21 +316,9 @@ mapfile -t _all_official < <(printf '%s\n' "${_all_official[@]}" | awk 'NF' | so
 if $_keep_existing_quickshell; then
   mapfile -t _all_official < <(printf '%s\n' "${_all_official[@]}" | grep -vx 'quickshell' || true)
 fi
-mapfile -t _missing_official < <(pacman -T "${_all_official[@]}" 2>/dev/null || true)
 REPO_FALLBACK_PACKAGES=()
 _repo_installable=()
-
-# Derivatives such as Manjaro can lag Arch `extra`. Only send packages that
-# actually exist in the configured sync databases to pacman; preserve the old
-# AUR recovery path for anything missing from those repositories. pacman -Si
-# reads the already-synced local metadata, so this adds no network round trip.
-for pkg in "${_missing_official[@]}"; do
-  if pacman -Si "$pkg" &>/dev/null; then
-    _repo_installable+=("$pkg")
-  else
-    REPO_FALLBACK_PACKAGES+=("$pkg")
-  fi
-done
+inir_native_packages arch false _repo_installable REPO_FALLBACK_PACKAGES "${_all_official[@]}" || return
 
 if [[ ${#_repo_installable[@]} -gt 0 ]]; then
   log_info "Installing ${#_repo_installable[@]} missing packages from official repos..."
@@ -507,7 +493,7 @@ tui_info "Registering dependencies with pacman..."
 _meta_dir="./sdata/dist-arch/inir-deps"
 if [[ -f "$_meta_dir/PKGBUILD" ]]; then
   # Update pkgver from VERSION file
-  _inir_ver="$(cat ./VERSION 2>/dev/null || echo '3.2.0')"
+  _inir_ver="$(cat ./VERSION 2>/dev/null || echo '3.2.1')"
   sed -i "s/^pkgver=.*/pkgver=${_inir_ver}/" "$_meta_dir/PKGBUILD"
 
   (

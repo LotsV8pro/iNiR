@@ -1,6 +1,6 @@
 # Architecture Overview
 
-iNiR is one QML process on [Niri](https://github.com/YaLTeR/niri). This repository is the base: the services, the
+iNiR runs its main shell in one QML process, with separate entry points for standalone windows. See [Compositors](COMPOSITORS.md) for supported and experimental compositor integration. This repository is the base: the services, the
 config, the kit, the surfaces every look shares, setup and update. Everything you see on top of it (the families,
 Designs, themes, widgets, web apps) is a plugin from [inir-hub](https://github.com/snowarch/inir-hub).
 
@@ -11,12 +11,12 @@ iNiR: the base (services, config, shared surfaces) + the family you picked, from
    |
 qs-rs: Quickshell in Rust, with its own Qt (Quickshell when qs-rs can't start)
    |
-Niri (windows, rendering, input)
+Compositor (windows, rendering, input)
 ```
 
 ## The pieces
 
-Each part is its own repository and reaches your machine prebuilt; nothing compiles on it.
+The core native runtime, accelerator and CLI are distributed as pinned prebuilt binaries. Installation and optional dependency handling depend on the distribution.
 
 | Piece | Job | Reaches you through |
 |---|---|---|
@@ -25,13 +25,19 @@ Each part is its own repository and reaches your machine prebuilt; nothing compi
 | [qs-rs](https://github.com/snowarch/qs-rs) | The runtime: Quickshell rewritten in Rust, bundled with its own Qt | A release bundle, pinned by sha256 in `sdata/prebuilt.json` |
 | [inir-accel](https://github.com/snowarch/inir-accel) | What the shell runs in the background: colours, thumbnails, sensors, search | A release binary, pinned the same way |
 | [inir-cli](https://github.com/snowarch/inir-cli) | The `inir` command: IPC, doctor, update, `inir hub` | A release binary, pinned the same way |
+| [iNiR Files](https://github.com/snowarch/inir-files) | Standalone file manager launched with `inir-files [PATH]` | The `inir-files` bundle pinned in `sdata/prebuilt.json` |
 | [inir-site](https://github.com/snowarch/inir-site) | [inir.space](https://inir.space): these docs, the hub catalogue, the release manifest | Built from every repo's `docs/` and the hub's main branch |
+
+### Files and the shell
+
+As of 2026-12-13 the prerelease base pins Files 0.2.4 and qs-rs 0.1.18. Files runs in its own qs-rs process. All its windows share that process and communicate with `inir-files-core` over JSON lines. The shell provides the palette and UI language. Files owns its preferences and file operations. Measure its two processes separately from the shell.
 
 ## The base and the plugins
 
 - **Material (ii)**: the default. Bar on an edge, sidebars, overview, ten global styles.
 - **Waffle**: Windows 11 layouts, with a taskbar at the bottom.
 - **iRiS**: one Island that sits on any edge or becomes a full-width bar, plus a Dock.
+- **NiHiL**: its own panel, dashboard and settings, with distinct typography and controls.
 
 Only one family runs at a time; Super+Shift+W cycles them. A plugin is a folder with a `plugin.json`, installed to
 `~/.local/share/inir/plugins/<id>` and linked at its `provides` path (a family at `modules/<id>`).
@@ -51,7 +57,7 @@ Config                -> Plugins.part(family, "config")        the schema of its
 
 The base never names a family. What it honours for one is declared in that family's `plugin.json` or answered by the
 family's verbs (`GlobalStates.familyVerb`). A family may use `modules/shared`, `modules/common` and `services`;
-nothing uses a family. Each family's config subtree (`material.*`, `waffles.*`, `iris.*`) ships with it and stays
+nothing uses a family. Each family's config subtree (`material.*`, `waffles.*`, `iris.*`, `nihil.*`) ships with it and stays
 untouched while it is not installed; the shell's own sections hold what every family shares. See
 [Panel Families](PANEL_FAMILIES.md) and [Hub](HUB.md).
 
@@ -91,7 +97,7 @@ A new look, Design, theme or widget is a plugin in inir-hub, never a folder here
 
 - Schema: `modules/common/ConfigOptions.qml` (a `JsonAdapter` that `Config.qml` fills from your file), plus each
   family's subtree from its `plugin.json`. `defaults/config.json` is the fresh-install profile.
-- Your file: `~/.config/inir/config.json`, only the keys you changed. A key that moves reaches your file at load
+- Your file: `~/.config/inir/config.json`, persisted settings, which may include default values. Missing keys use the schema's defaults; this is not necessarily a minimal diff. A key that moves reaches your file at load
   (`ConfigMigrations.js`); setup never overwrites it.
 - Read `Config.options.path.to.key`; write only with `Config.setNestedValue("path.to.key", value)`.
 
@@ -107,14 +113,14 @@ return type. A `///` comment above the handler and above each function says what
 
 ```
 Wallpaper
-  -> switchwall.sh -> inir-accel material-colors
+  -> inir-accel switchwall-native -> material-colors
   -> colors.json
   -> MaterialThemeLoader
-  -> each family's tokens (Appearance, Looks, IrisStyle)
-  -> every surface, then external apps (scripts/colors/applycolor.sh)
+  -> each family's tokens (Appearance, Lattice, IrisStyle, NihilStyle)
+  -> every surface, then external apps (inir-accel applycolor-native)
 ```
 
-Built-in presets skip the wallpaper step and set colours directly. Apps are themed from `scripts/colors/targets/` and
+Built-in presets skip the wallpaper step and set colours directly. Apps are themed from `defaults/colors/targets/` and
 each installed plugin's `colors/targets/`. See [Theming Architecture](THEMING_ARCHITECTURE.md).
 
 ## Install and update

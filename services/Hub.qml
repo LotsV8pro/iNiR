@@ -22,6 +22,7 @@ Singleton {
     property var items: []
     property var sources: []
     property int updates: 0
+    readonly property int readyUpdates: root.items.filter(item => root.canUpdate(item) && !root.reviewOf(item)).length
     property string inirVersion: ""
     property bool loaded: false
     property bool loading: statusProcess.running
@@ -40,6 +41,14 @@ Singleton {
     signal changed(string kind, string id)
     // An item someone asked to see (`inir hub open <id>`); the Hub page that is showing takes it and clears it.
     property string requestedId: ""
+    // A separate Settings window must navigate before its Hub page takes the item.
+    signal navigationRequested()
+    function navigateToItem(id: string): void {
+        root.requestedId = ""
+        root.navigationRequested()
+        root.requestedId = id
+        root.ensureLoaded()
+    }
     // A shelf someone asked to open on (a family's "More in the Hub" for its Designs), taken the same way.
     property string requestedKind: ""
     function takeKind(): string {
@@ -103,20 +112,56 @@ Singleton {
     // What a page says an item can do. An orphan left the catalogue and its audit with it: nothing is claimed.
     function reachTitle(item: var): string {
         if (item?.orphan) return Translation.tr("Not in the catalogue")
-        return Array.from(item?.permissions ?? []).length > 0 ? Translation.tr("What it can do") : Translation.tr("Nothing beyond the shell")
+        return Translation.tr("What it can do")
     }
     function reachText(item: var): string {
         return item?.orphan ? Translation.tr("It isn't in the catalogue, so nobody checked what it can do.")
-            : Translation.tr("It only draws inside the shell: it runs no commands, reaches no websites and reads no files of yours.")
+            : Translation.tr("No additional access is declared. Hub items are not sandboxed.")
+    }
+    function canUpdate(item: var): bool {
+        return Boolean(item?.update && item.compatible && !item.conflict && !item.blocked && !item.installedBlocked && !item.sourceOffline)
+    }
+    function reviewOf(item: var): var {
+        if (!item || !item.reachReview || item.conflict || !item.compatible || item.blocked || item.installedBlocked || item.sourceOffline)
+            return null
+        return item.reachReview
+    }
+    function reviewText(item: var): string {
+        const review = root.reviewOf(item)
+        if (!review) return ""
+        const lines = [review.reason === "unknown-candidate" ? Translation.tr("Permission information is unavailable. The installed version will be kept.")
+            : review.reason === "unknown-baseline" ? Translation.tr("The installed version's permissions are unknown.")
+            : Translation.tr("This update requests additional access.")]
+        if (review.token) {
+            lines.push(Translation.tr("Version") + ": " + (item.installed || "—") + " → " + item.version)
+            for (const permission of Array.from(review.permissions ?? []))
+                lines.push(Translation.tr(root.permissionText[permission] ?? permission))
+            for (const host of Array.from(review.hosts ?? []))
+                lines.push(Translation.tr("Reaches") + ": " + host)
+            if (review.url) lines.push(Translation.tr("Reaches") + ": " + review.url)
+        }
+        return lines.join("\n")
+    }
+    function approveUpdate(item: var): void {
+        const review = root.reviewOf(item)
+        const current = root.reviewOf(root.find(String(item?.id ?? "")))
+        if (!review?.token || review.token !== current?.token) return
+        root._enqueue(item.installed ? "update" : "install", item.id, review.token)
     }
     function find(id: string): var {
         return root.items.find(item => item.id === id) ?? null
     }
     // Whether an item does something in the family that is showing it.
     function fits(item: var, family: string): bool {
-        // None listed is every family (a component: the hub's check asks to leave it out).
-        const families = Array.from(item?.families ?? [])
+        const families = root.familiesOf(item)
         return families.length === 0 || families.includes(family)
+    }
+    function familiesOf(item: var): var {
+        const families = Array.from(item?.families ?? [])
+        // Older catalogues omitted NiHiL even though its desktop loads the shared widget entry point.
+        if (families.length > 0 && item?.kind === "widget" && Array.from(item.surfaces ?? []).includes("desktop") && !families.includes("nihil"))
+            families.push("nihil")
+        return families
     }
 
     // What a page lists: one kind or all ("" ), a search over name, summary, tags and authors,
@@ -149,12 +194,14 @@ Singleton {
             return "pulled"
         if (item.blocked && item.installed !== item.version)
             return item.installed ? "installed" : "blocked"
+        if (item.sourceOffline && (item.update || !item.installed))
+            return "offline"
         // A family the shell already has (shipped inside inir, linked, or from the hub) is never a name clash: it is
         // the one in use or one to switch to (10-29: all three read "Name taken", the one in use too).
         if (item.kind === "family" && Plugins.families.includes(item.id))
-            return item.installed && item.update && item.compatible ? "update" : Plugins.active === item.id ? "active" : "present"
+            return item.installed && item.update && item.compatible && !item.conflict ? "update" : Plugins.active === item.id ? "active" : "present"
         if (item.installed)
-            return item.update && item.compatible ? "update" : "installed"
+            return item.update && item.compatible && !item.conflict ? "update" : "installed"
         // The same holds for a Design or component the shell has under this id and kind, linked from a folder of
         // one's own (`inir hub link`): it is that item, not a clash (11-16: Prism read "Name taken" on its own link).
         if (item.conflict && Plugins.manifests[item.id]?.kind === item.kind)
@@ -181,8 +228,8 @@ Singleton {
         return root.fits(item, family) ? root.whereText(item, family) : Translation.tr("For %1").arg(root.familyNames(item))
     }
     function familyNames(item: var): string {
-        const names = { material: "Material", iris: "iRiS", waffle: "Waffle" }
-        const families = Array.from(item?.families ?? [])
+        const names = { material: "Material", iris: "iRiS", waffle: "Waffle", nihil: "NiHiL" }
+        const families = root.familiesOf(item)
         return (families.length > 0 ? families : Object.keys(names)).map(family => names[family] ?? family).join(" · ")
     }
     // Where it shows once installed, in the family that is looking.
@@ -195,10 +242,9 @@ Singleton {
         if (item.kind === "iris-theme" || item.kind === "design")
             return family === "iris" ? Translation.tr("Redesigns iRiS") : Translation.tr("Works in iRiS")
         if (item.kind === "component") {
-            // A component says the families it declares; none declared is all three.
+            // A component says the families it declares; none declared means every family.
             const families = Array.from(item.families ?? [])
-            return families.length === 0 || families.length >= 3 ? Translation.tr("Works in Material, iRiS and Waffle")
-                : families.length === 1 && families[0] === "iris" ? Translation.tr("Works in iRiS")
+            return families.length === 1 && families[0] === "iris" ? Translation.tr("Works in iRiS")
                 : Translation.tr("For %1").arg(root.familyNames(item))
         }
         if (item.kind === "webapp")
@@ -396,11 +442,56 @@ Singleton {
     }
     // Where people talk about an item and where they report it: its hub repo on GitHub.
     function _repo(item: var): string {
-        return String(item?.page ?? "").match(/^https:\/\/github\.com\/[^/]+\/[^/]+/)?.[0] ?? ""
+        const page = String(item?.page ?? "")
+        return page.match(/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+(?=\/|$)/)?.[0] ?? ""
+    }
+    function authorLinks(item: var): var {
+        const seen = new Set()
+        return Array.from(item?.authors ?? []).filter(author => {
+            const key = String(author).toLowerCase()
+            if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(key) || seen.has(key)) return false
+            seen.add(key)
+            return true
+        }).map(author => ({ text: "@" + author, url: "https://github.com/" + author, icon: "person" }))
+    }
+    function _issueItem(item: var): string {
+        const folders = { widget: "widgets", component: "components", design: "designs", theme: "themes", "iris-theme": "iris-themes", webapp: "webapps", family: "families" }
+        const id = String(item?.id ?? "")
+        const folder = folders[String(item?.kind ?? "")]
+        return typeof folder === "string" && /^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/.test(id) ? folder + "/" + id : ""
+    }
+    function _itemIssueUrl(item: var, template: string): string {
+        const repo = root._repo(item)
+        const identity = root._issueItem(item)
+        if (!repo || !identity) return ""
+        const version = item?.installed || item?.version || ""
+        const title = "[" + item.id + "] "
+        const detail = [identity, version].filter(Boolean).join(" ")
+        if (repo.toLowerCase() !== "https://github.com/snowarch/inir-hub")
+            return `${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent("Item: " + detail + "\n\n")}`
+        const context = [root.inirVersion, Config.options?.panelFamily, CompositorService.compositor].filter(Boolean).join(" · ")
+        return `${repo}/issues/new?template=${template}&title=${encodeURIComponent(title)}&item=${encodeURIComponent(detail)}&version=${encodeURIComponent(context)}`
+    }
+    function supportLinks(item: var): var {
+        const repo = root._repo(item)
+        const identity = root._issueItem(item)
+        if (!repo || !identity) return []
+        const official = repo.toLowerCase() === "https://github.com/snowarch/inir-hub"
+        const prefixes = { widget: "w", component: "c", design: "d", theme: "t", "iris-theme": "s", webapp: "a", family: "f" }
+        const label = identity.length <= 50 ? identity : `${prefixes[item.kind]}/${item.id}`
+        const query = official ? `is:issue label:"${label}"` : `is:issue "${identity}" in:body`
+        const links = [
+            { text: Translation.tr("Item issues"), icon: "list_alt", url: `${repo}/issues?q=${encodeURIComponent(query)}` },
+            { text: Translation.tr("Report a bug"), icon: "bug_report", url: root._itemIssueUrl(item, "bug.yml") }
+        ]
+        if (official) {
+            links.push({ text: Translation.tr("Suggest an improvement"), icon: "lightbulb", url: root._itemIssueUrl(item, "idea.yml") })
+            links.push({ text: Translation.tr("Report a concern"), icon: "flag", url: root.reportUrl(item) })
+        }
+        return links.filter(link => link.url.length > 0)
     }
     function reportUrl(item: var): string {
-        const repo = root._repo(item)
-        return repo ? `${repo}/issues/new?template=report.yml&item=${encodeURIComponent(item.id + " " + item.version)}` : ""
+        return root._itemIssueUrl(item, "report.yml")
     }
     function sizeText(bytes: real): string {
         return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
@@ -424,13 +515,13 @@ Singleton {
         root.readCounts()
     }
 
-    function install(id: string): void { root._enqueue("install", id) }
-    function update(id: string): void { root._enqueue("update", id) }
-    function remove(id: string): void { root._enqueue("remove", id) }
+    function install(id: string): void { root._enqueue("install", id, "") }
+    function update(id: string): void { root._enqueue("update", id, "") }
+    function remove(id: string): void { root._enqueue("remove", id, "") }
     function updateAll(): void {
         for (const item of root.items)
-            if (item.update && item.compatible)
-                root._enqueue("update", item.id)
+            if (root.canUpdate(item) && !root.reviewOf(item))
+                root._enqueue("update", item.id, "")
     }
 
     function addSource(url: string): void {
@@ -476,7 +567,12 @@ Singleton {
         return Boolean(CustomWidgets.getConfigValue(id, "enable", false))
     }
 
-    function _enqueue(verb: string, id: string): void {
+    function _enqueue(verb: string, id: string, approval: string): void {
+        const review = root.reviewOf(root.find(id))
+        if (verb !== "remove" && review && (!review.token || review.token !== approval)) {
+            root.navigateToItem(id)
+            return
+        }
         if (root.busy[id] !== undefined)
             return
         const busy = Object.assign({}, root.busy)
@@ -485,21 +581,31 @@ Singleton {
         const failures = Object.assign({}, root.failures)
         delete failures[id]
         root.failures = failures
-        root._queue = root._queue.concat([{ verb: verb, id: id }])
+        root._queue = root._queue.concat([{ verb: verb, id: id, approval: approval }])
         root._next()
     }
     function _next(): void {
-        if (actionProcess.running || root._queue.length === 0)
+        if (actionProcess.running || leaveProcess.running || root._current !== null || root._queue.length === 0)
             return
         root._current = root._queue[0]
         root._queue = root._queue.slice(1)
         const command = [root.launcher, "hub", root._current.verb, root._current.id, "--json"]
+        if (root._current.approval) command.push("--accept-reach", root._current.approval)
         // A plugin with its own choices undoes what they did before it goes (`run leave`: the person's files back).
         const script = root._current.verb === "remove" ? Plugins.path(root._current.id, String(Plugins.manifests[root._current.id]?.choices?.run ?? "")) : ""
-        actionProcess.command = script.length > 0
-            ? ["bash", "-c", 'bash "$1" leave >/dev/null 2>&1; shift; exec "$@"', "inir-hub-leave", script].concat(command)
-            : command
-        actionProcess.running = true
+        actionProcess.command = command
+        if (script.length > 0) {
+            leaveProcess.command = ["nice", "-n", "0", script, "leave"]
+            leaveProcess.running = true
+        } else {
+            actionProcess.running = true
+        }
+    }
+    Process {
+        id: leaveProcess
+        stdout: StdioCollector {}
+        stderr: StdioCollector {}
+        onExited: code => actionProcess.running = true
     }
     function _finish(job: var, reply: var): void {
         const busy = Object.assign({}, root.busy)
@@ -510,40 +616,14 @@ Singleton {
             failures[job.id] = String(reply?.error ?? "The hub tool did not answer")
             root.failures = failures
         } else {
-            for (const result of Array.from(reply.results ?? [])) {
-                if (result.kind === "widget")
-                    CustomWidgets.reload()
+            const results = Array.from(reply.results ?? [])
+            if (results.some(result => result.kind === "widget")) CustomWidgets.refresh()
+            for (const result of results)
                 root.changed(String(result.kind), String(result.id))
-            }
         }
         root.refreshCached()
         root._next()
     }
-    // A widget the Hub removed leaves no module behind on the Island. Its settings stay in config, so
-    // installing it again brings it back as it was. Only Hub widgets that are gone from disk qualify:
-    // your own widgets are never touched.
-    function _forgetRemovedWidgets(): void {
-        if (!root.loaded || !CustomWidgets.ready)
-            return
-        const present = CustomWidgets.widgets.map(widget => String(widget.id))
-        const gone = id => {
-            const item = root.find(id)
-            return item !== null && item.kind === "widget" && !item.installed && !present.includes(id)
-        }
-        for (const key of ["leftModules", "centerModules", "rightModules"]) {
-            const modules = Array.from(Config.options?.iris?.bar?.[key] ?? [])
-            const kept = modules.filter(module => !(String(module).startsWith("custom:") && gone(String(module).slice(7))))
-            if (kept.length !== modules.length)
-                Config.setNestedValue(`iris.bar.${key}`, kept)
-        }
-    }
-    Connections {
-        target: CustomWidgets
-        function onReadyChanged(): void {
-            root._forgetRemovedWidgets()
-        }
-    }
-
     // After an action: the same catalogue, only the installed state changed.
     function refreshCached(): void {
         if (statusProcess.running) {
@@ -567,7 +647,7 @@ Singleton {
         const script = Plugins.path(id, String(Plugins.manifests[id]?.choices?.run ?? ""))
         if (script.length === 0 || choicesProcess.running) return
         choicesProcess.plugin = id
-        choicesProcess.command = ["bash", script].concat(args)
+        choicesProcess.command = ["nice", "-n", "0", script].concat(args)
         choicesProcess.running = true
     }
     Process {
@@ -619,7 +699,6 @@ Singleton {
                 root.error = reachable ? "" : String(root.sources[0]?.error ?? "")
                 root.checkedAt = Date.now()
                 root.loaded = true
-                root._forgetRemovedWidgets()
                 root._publishSoon.restart()
             }
         }
@@ -649,8 +728,9 @@ Singleton {
 
     Process {
         id: actionProcess
+        onExited: code => Qt.callLater(root._next)
         // It reads the catalogue again itself; no `hub changed` call back into this shell.
-        environment: ({ INIR_HUB_FROM_SHELL: "1", INIR_RUNTIME_DIR: root._runtimeDir })
+        environment: ({ INIR_HUB_FROM_SHELL: Quickshell.env("INIR_STANDALONE_WINDOW") === "1" ? "" : "1", INIR_RUNTIME_DIR: root._runtimeDir })
         stdout: StdioCollector {
             id: actionOut
             onStreamFinished: {
@@ -742,7 +822,7 @@ Singleton {
         function changed(kind: string): string {
             const every = kind.length === 0 || kind === "all"
             if (every || kind === "widget")
-                CustomWidgets.reload()
+                CustomWidgets.refresh()
             for (const entry of root.kinds)
                 if (every || entry.id === kind)
                     root.changed(entry.id, "")

@@ -18,9 +18,7 @@ Rectangle {
     implicitWidth: keyLabel.implicitWidth + 14
     implicitHeight: 24
     radius: root.welcomeKeyRadius
-    color: root.welcomeSurfaceHighest
-    border.width: 1
-    border.color: ColorUtils.applyAlpha(root.welcomeOutline, 0.55)
+    color: ColorUtils.applyAlpha(root.welcomeOnSurface, 0.1)
 
     WelcomeText {
         id: keyLabel
