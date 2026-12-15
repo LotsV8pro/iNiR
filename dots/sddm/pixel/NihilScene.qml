@@ -22,7 +22,7 @@ Item {
     readonly property real scaleUnit: narrow ? Math.min(height / 1080, width / 640) : unit
     readonly property real u: Math.max(0.7, Math.min(2.6,scaleUnit))
     readonly property color hue: /^#[0-9a-fA-F]{6}$/.test(options.accent || "") ? options.accent : accent
-    readonly property color onHue: 0.213*hue.r + 0.715*hue.g + 0.072*hue.b > 0.57 ? "#111217" : "#ffffff"
+    readonly property color inkOnHue: 0.213*hue.r + 0.715*hue.g + 0.072*hue.b > 0.57 ? "#111217" : "#ffffff"
     readonly property color ink: options.tint===2 ? "#191a1e" : "#fafafd"
     readonly property color paper: options.tint===2 ? "#f6f6fa" : options.tint===1 ? "#101116" : Qt.darker(surface,Math.max(surface.r,surface.g,surface.b)>0.62 ? 3 : 1.1)
     readonly property bool soft: GraphicsInfo.api===GraphicsInfo.Software
@@ -46,7 +46,8 @@ Item {
         sourceSize.width: Math.ceil(scene.width * scene.n("zoom",100,180)/100)
         asynchronous: true
         cache: false
-        retainWhileLoading: true
+        // SDDM uses the system Qt. Keep older greeters loadable before Qt 6.8.
+        Component.onCompleted: if ("retainWhileLoading" in photograph) photograph.retainWhileLoading = true
         layer.enabled: !scene.soft && scene.options.blur>0
         layer.effect: MultiEffect {
             blurEnabled: true
