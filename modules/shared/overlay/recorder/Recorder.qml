@@ -344,7 +344,7 @@ StyledOverlayWidget {
                 Fact {
                     visible: root.diskFree.length > 0
                     glyph: "storage"
-                    text: root.diskFree + " " + Translation.tr("free")
+                    text: Translation.tr("%1 available").arg(root.diskFree)
                 }
             }
 
