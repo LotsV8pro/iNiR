@@ -1687,9 +1687,7 @@ Scope {
                     source: (bgRoot.webWallpaperActive || bgRoot.wallpaperSafetyTriggered || !wallpaperContainer.needsStaticTexture
                             || Wallpapers.isVideoFile(bgRoot.wallpaperPath)
                             || (!bgRoot.editStaged && glyphsLoader.active && glyphsLoader.ownSubject))
-                        ? "" : handoff.stillPath
-                    hold: handoff.busy ? !handoff.fromVideo : (bgRoot.wallpaperIsVideo && !bgRoot.editStaged)
-                        || (bgRoot._blurHoldsPicture && !wallpaperContainer.showInternalStaticWallpaper)
+                        ? "" : bgRoot.wallpaperPath
                     // NEVER use crossfader transitions when awww is active — awww handles all transitions.
                     // When parallax is on, the crossfader fades out to reveal awww's native transition.
                     // A scaling awww does not draw (fit, stretch, tile, center, span) hides its transition: this one runs.
