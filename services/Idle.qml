@@ -15,7 +15,15 @@ Singleton {
 
     signal resumed()
 
-    property bool inhibit: false
+    // A game never writes the user's persistent Awake preference.
+    property bool _gameDismissed: false
+    readonly property bool inhibit: (Persistent.states?.idle?.inhibit ?? false)
+        || (GameMode.active && !root._gameDismissed)
+
+    Connections {
+        target: GameMode
+        function onActiveChanged() { root._gameDismissed = false }
+    }
 
     // Battery profile: only meaningful on a laptop that is actually unplugged.
     readonly property bool batteryProfileActive: (Config.options?.idle?.onBattery?.enable ?? false)
@@ -52,12 +60,9 @@ Singleton {
     onBatteryProfileActiveChanged: _restartSwayidle()
 
     function toggleInhibit(active = null): void {
-        if (active !== null) {
-            inhibit = active;
-        } else {
-            inhibit = !inhibit;
-        }
-        Persistent.states.idle.inhibit = inhibit;
+        const next = active === null ? !root.inhibit : active
+        root._gameDismissed = GameMode.active && !next
+        Persistent.states.idle.inhibit = next
     }
 
     function notifyResumed(): void {
@@ -124,6 +129,8 @@ Singleton {
 
         const cmd = ["swayidle", "-w"]
         const lockBeforeSleep = Config.options?.idle?.lockBeforeSleep !== false
+        const launcher = "'" + StringUtils.shellSingleQuoteEscape(root.launcherPath) + "'"
+        const keyboard = "bash '" + StringUtils.shellSingleQuoteEscape(Directories.scriptsPath + "/lib/keyboard-backlight.sh") + "'"
 
         if (restTimeout > 0) {
             const inir = StringUtils.shellSingleQuoteEscape(root.launcherPath);
@@ -154,14 +161,17 @@ Singleton {
             cmd.push("timeout", suspendTimeout.toString(), `'${StringUtils.shellSingleQuoteEscape(Directories.inir)}' __power suspend`)
         }
 
-        if (lockBeforeSleep) {
-            cmd.push("before-sleep", `'${StringUtils.shellSingleQuoteEscape(root.launcherPath)}' lock prepareSleep`)
-        }
+        // swayidle -w holds the sleep inhibitor until these commands return.
+        const prepare = lockBeforeSleep ? launcher + " lock prepareSleep" : ""
+        if (CompositorService.isNiri)
+            cmd.push("before-sleep", (prepare ? prepare + "; " : "") + keyboard + " off")
+        else if (prepare)
+            cmd.push("before-sleep", prepare)
 
         // Re-focus the lock surface and broadcast a shell-wide resume event.
         // The latter lets persistent layer-shell hosts renegotiate native state
         // after logind resumes without restarting the whole shell.
-        cmd.push("after-resume", `'${StringUtils.shellSingleQuoteEscape(root.launcherPath)}' lock focus`)
+        cmd.push("after-resume", launcher + " lock focus" + (CompositorService.isNiri ? "; " + keyboard + " restore" : ""))
 
         if (Quickshell.env("QS_DEBUG") === "1") console.log("[Idle] Starting swayidle")
         swayidleProcess.command = cmd
@@ -209,18 +219,8 @@ Singleton {
         function status(): string { return GlobalStates.restOpen ? "shown" : "hidden" }
     }
 
-    Connections {
-        target: Persistent
-        function onReadyChanged() {
-            if (Persistent.ready && Persistent.states?.idle?.inhibit)
-                root.inhibit = true
-        }
-    }
-
     Component.onCompleted: {
-        if (Persistent.ready && (Persistent.states?.idle?.inhibit ?? false))
-            root.inhibit = true
-        else if (Config.ready)
+        if (Config.ready)
             root._restartSwayidle()
         if (root.jayIdleTarget) jayIdleSync.restart()
     }

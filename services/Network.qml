@@ -32,7 +32,13 @@ Singleton {
     property string wifiStatus: "disconnected"
 
     property string networkName: ""
-    property int networkStrength
+    property int _cachedStrength: 0
+    readonly property bool _wifiConnected: wifiStatus === "connected" || wifiStatus === "limited"
+    readonly property int networkStrength: !_wifiConnected ? 0
+        : Number.isFinite(_smoothedDbm) ? signalQuality(_smoothedDbm) : _cachedStrength
+    onNetworkNameChanged: _smoothedDbm = NaN
+    on_WifiConnectedChanged: if (!_wifiConnected) _smoothedDbm = NaN
+    onSimulatedLinkChanged: _smoothedDbm = NaN
 
     // NetworkManager's own check: full | limited | portal | none | unknown. Unknown (no check
     // configured, NM absent, not read yet) counts as online so nothing is hidden on a guess.
@@ -58,11 +64,10 @@ Singleton {
             ? "signal_wifi_off"
             : (root.wifiStatus === "connected" || root.wifiStatus === "limited")
                 ? (
-                    Network.networkStrength > 83 ? "signal_wifi_4_bar" :
-                    Network.networkStrength > 67 ? "network_wifi" :
-                    Network.networkStrength > 50 ? "network_wifi_3_bar" :
-                    Network.networkStrength > 33 ? "network_wifi_2_bar" :
-                    Network.networkStrength > 17 ? "network_wifi_1_bar" :
+                    root.networkStrength >= 80 ? "signal_wifi_4_bar" :
+                    root.networkStrength >= 55 ? "network_wifi_3_bar" :
+                    root.networkStrength >= 30 ? "network_wifi_2_bar" :
+                    root.networkStrength >= 10 ? "network_wifi_1_bar" :
                     "signal_wifi_0_bar"
                 )
                 : (root.wifiStatus === "connecting")
@@ -72,6 +77,14 @@ Singleton {
                         : (root.wifiStatus === "disabled")
                             ? "signal_wifi_off"
                             : "signal_wifi_bad"
+
+    property real _smoothedDbm: NaN
+    property bool _procWirelessUnavailable: false
+
+    // Convert live RSSI (dBm) to 0-100% (-50 dBm = 100%, -100 dBm = 0%).
+    function signalQuality(dbm: real): int {
+        return Math.max(0, Math.min(100, Math.round(2 * (dbm + 100))))
+    }
 
     // Control
     function enableWifi(enabled = true): void {
@@ -260,9 +273,10 @@ Singleton {
         root.wifiStatus = state.wifiStatus
         root.connectivity = state.connectivity
         root.networkName = state.name
-        if (Number.isFinite(state.strength)) root.networkStrength = state.strength
-        else if (state.wifiStatus === "connected" || state.wifiStatus === "limited") updateNetworkStrength.running = true
-        else root.networkStrength = 0
+        if (root._wifiConnected) {
+            if (Number.isFinite(state.strength)) root._cachedStrength = state.strength
+            else updateNetworkStrength.running = true
+        } else root._cachedStrength = 0
     }
 
     Connections {
@@ -284,7 +298,7 @@ Singleton {
         root.networkChanged();
         updateConnectionType.startCheck();
         wifiStatusProcess.running = true
-        updateNetworkStrength.running = true;
+        updateNetworkStrength.running = true
     }
 
     property bool _destroying: false
@@ -382,7 +396,7 @@ Singleton {
             root.wifiDevice = lines.some(line => line.startsWith("wifi:"));
             // No active AP means no signal line. Clear the last reading here.
             if (wifiStatus !== "connected" && wifiStatus !== "limited")
-                root.networkStrength = 0;
+                root._cachedStrength = 0;
         }
     }
 
@@ -425,9 +439,38 @@ Singleton {
         stdout: SplitParser {
             onRead: data => {
                 if (root.simulatedLink.length === 0 && (!root._nativeStatus || !Number.isFinite(NativeNetwork.Networking.linkState.strength)) && /^yes:\d+$/.test(data))
-                    root.networkStrength = Number(data.slice(4))
+                    root._cachedStrength = Number(data.slice(4))
             }
         }
+    }
+
+    // NetworkManager's nmcli strength comes from the last scan and lags behind;
+    // /proc/net/wireless exposes the live connection RSSI.
+    FileView {
+        id: wirelessStrength
+        path: root._wifiConnected && !root.simulatedLink && !root._procWirelessUnavailable ? "/proc/net/wireless" : ""
+        preload: true
+        onLoaded: {
+            if (!path) return
+            // With several radios we cannot reliably identify the active interface here.
+            const rows = text().split("\n").filter(l => /^\s*\S+:\s+\S+\s+\S+\s+-\d/.test(l))
+            const dbm = rows.length === 1 ? parseFloat(rows[0].trim().split(/\s+/)[3]) : NaN
+            root._smoothedDbm = dbm < 0 && dbm >= -120
+                ? (Number.isFinite(root._smoothedDbm) ? root._smoothedDbm * 0.65 + dbm * 0.35 : dbm)
+                : NaN
+        }
+        onLoadFailed: {
+            if (!path) return
+            root._smoothedDbm = NaN
+            root._procWirelessUnavailable = true
+        }
+    }
+
+    Timer {
+        interval: 4000
+        running: wirelessStrength.path.length > 0
+        repeat: true
+        onTriggered: wirelessStrength.reload()
     }
 
     Process {
@@ -569,7 +612,7 @@ Singleton {
                 : kind === "searching" ? "disconnected" : "disabled";
             root.wifi = kind === "wifi";
             root.wifiDevice = kind !== "none";
-            root.networkStrength = kind === "wifi" ? Math.max(0, Math.min(100, parseInt(words[1] ?? "80") || 0)) : 0;
+            root._cachedStrength = kind === "wifi" ? Math.max(0, Math.min(100, parseInt(words[1] ?? "80") || 0)) : 0;
             root.networkName = kind === "wifi" ? "Simulated Wi-Fi" : kind === "ethernet" ? "Simulated cable" : "";
             return status();
         }

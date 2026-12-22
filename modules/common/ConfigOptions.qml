@@ -390,7 +390,8 @@ JsonAdapter {
     }
 
     property JsonObject idle: JsonObject {
-        property int restTimeout: 0 // seconds, 0 = disabled: the family's rest screen (a calm clock) before the screen goes off
+        property bool restMedia: true
+        property int restTimeout: 120 // seconds, 0 = disabled: the family's rest screen (a calm clock) before the screen goes off
         property int screenOffTimeout: 300 // seconds, 0 = disabled
         property int lockTimeout: 600 // seconds, 0 = disabled
         property int suspendTimeout: 0 // seconds, 0 = disabled
@@ -1903,7 +1904,6 @@ JsonAdapter {
     }
 
     property JsonObject notifications: JsonObject {
-        property int timeout: 7000
         property list<string> screenList: []
         // App/service names dropped at notification ingress. Empty = allow all.
         property list<string> blockedApps: []

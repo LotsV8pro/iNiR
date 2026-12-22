@@ -1121,12 +1121,14 @@ Scope {
         // so awww/crossfader transitions are visible, then fades back in.
         property real _blurTransitionFactor: 1
         property int _blurHoldDurationMs: 0
+        // The blurred copy keeps the old picture until it has faded out: awww has not started showing the new one yet.
+        property bool _blurHoldsPicture: false
         function beginBlurSuppression(totalTransitionMs: int): void {
-            if (bgRoot.blurProgress <= 0)
+            if (!bgRoot.focusBlurWanted)
                 return
             const holdMs = Math.max(0, totalTransitionMs)
             _blurTransitionAnimation.stop()
-            bgRoot._blurTransitionFactor = 1
+            bgRoot._blurHoldsPicture = true
             bgRoot._blurHoldDurationMs = holdMs
             _blurTransitionAnimation.restart()
             _blurTransitionSafetyTimer.interval = holdMs + Appearance.calcEffectiveDuration(800)
@@ -1137,6 +1139,9 @@ Scope {
             NumberAnimation {
                 target: bgRoot; property: "_blurTransitionFactor"
                 to: 0; duration: Appearance.calcEffectiveDuration(200); easing.type: Easing.OutQuad
+            }
+            ScriptAction {
+                script: bgRoot._blurHoldsPicture = false
             }
             PauseAnimation {
                 duration: bgRoot._blurHoldDurationMs
@@ -1150,10 +1155,14 @@ Scope {
             id: _blurTransitionSafetyTimer
             interval: bgRoot._wallpaperTransitionDurationMs + Appearance.calcEffectiveDuration(1200)
             repeat: false
-            onTriggered: bgRoot._blurTransitionFactor = 1
+            onTriggered: {
+                bgRoot._blurHoldsPicture = false
+                bgRoot._blurTransitionFactor = 1
+            }
         }
 
         readonly property bool focusBlurOn: (bgRoot.effectsOptions?.enableBlur ?? true) && (bgRoot.effectsOptions?.blurRadius ?? 0) > 0
+        readonly property bool focusBlurWanted: focusBlurOn && focusPresenceProgress > 0
         property real blurProgress: {
             return bgRoot.focusBlurOn ? focusPresenceProgress * _blurTransitionFactor : 0;
         }
@@ -1220,11 +1229,12 @@ Scope {
                 bgRoot._awwwRevealOpacity = 1
                 bgRoot._manualWallpaperScaleOverride = 0
             }
-            if (!Wallpapers._applyInProgress && bgRoot.blurProgress > 0) {
+            if (!Wallpapers._applyInProgress && bgRoot.focusBlurWanted) {
                 bgRoot.beginBlurSuppression(bgRoot._wallpaperTransitionDurationMs)
             } else {
                 _blurTransitionAnimation.stop()
                 _blurTransitionSafetyTimer.stop()
+                bgRoot._blurHoldsPicture = false
                 bgRoot._blurTransitionFactor = 1
             }
             bgRoot.updateZoomScale()
@@ -1545,7 +1555,7 @@ Scope {
                     && !bgRoot.externalMainWallpaperActive
                 readonly property bool showInternalStaticWallpaper: !bgRoot.externalMainWallpaperActive
                 readonly property bool localBlurNeedsStaticTexture: Appearance.effectsEnabled
-                    && bgRoot.blurProgress > 0
+                    && bgRoot.focusBlurWanted
                     && !Config.options?.performance?.lowPower
                 readonly property bool lockBlurNeedsStaticTexture: (bgRoot.lockBlurOptions.enable ?? false)
                     && (GlobalStates.screenLocked || scaleAnim.running)
@@ -1677,7 +1687,9 @@ Scope {
                     source: (bgRoot.webWallpaperActive || bgRoot.wallpaperSafetyTriggered || !wallpaperContainer.needsStaticTexture
                             || Wallpapers.isVideoFile(bgRoot.wallpaperPath)
                             || (!bgRoot.editStaged && glyphsLoader.active && glyphsLoader.ownSubject))
-                        ? "" : bgRoot.wallpaperPath
+                        ? "" : handoff.stillPath
+                    hold: handoff.busy ? !handoff.fromVideo : (bgRoot.wallpaperIsVideo && !bgRoot.editStaged)
+                        || (bgRoot._blurHoldsPicture && !wallpaperContainer.showInternalStaticWallpaper)
                     // NEVER use crossfader transitions when awww is active — awww handles all transitions.
                     // When parallax is on, the crossfader fades out to reveal awww's native transition.
                     // A scaling awww does not draw (fit, stretch, tile, center, span) hides its transition: this one runs.
@@ -1866,7 +1878,7 @@ Scope {
                 z: 1
                 active: Appearance.effectsEnabled
                         && !bgRoot.webWallpaperActive
-                        && (bgRoot.blurProgress > 0)
+                        && bgRoot.focusBlurWanted
                         && !Config.options?.performance?.lowPower
                         && !blurLoader.active
                         && !bgRoot.backdropActive

@@ -106,8 +106,7 @@ Singleton {
 		const id = root._pageVideoId(player)
 		const entry = root.pageTracks[name]
 		const title = String(player.trackTitle ?? "")
-		// Home, search or a channel page plays no full video but the miniplayer (the page's own title) or previews.
-		if (!id.length && entry && root._onYoutubeBrowsePage(player)) return
+		// The miniplayer can advance independently on Home or search. Only a video URL owns a hold.
 		if (!id.length || !title.length) {
 			if (entry && !id.length) {
 				const next = Object.assign({}, root.pageTracks)
@@ -171,7 +170,7 @@ Singleton {
 		const entry = root.pageTracks[player?.dbusName ?? ""]
 		if (!entry || entry.title === String(player.trackTitle ?? "")) return null
 		const id = root._pageVideoId(player)
-		return id === entry.id || (id === "" && root._onYoutubeBrowsePage(player)) ? entry : null
+		return id === entry.id ? entry : null
 	}
 	function titleOf(player): string {
 		if (!player) return ""
@@ -624,9 +623,8 @@ Singleton {
 		const lowerUrl = rawUrl.toLowerCase();
 		const lowerTitle = (player?.trackTitle ?? "").toLowerCase();
 		const lowerAlbum = (player?.trackAlbum ?? "").toLowerCase();
-		// A YouTube browse page has no playable video id. YouTube Music is the
-		// exception: a playlist page can be playing a song and carries no `v=`.
-		if (root._onYoutubeBrowsePage(player)) return false;
+		// A playing miniplayer is real even on Home. Ignore idle preview sessions with no progress.
+		if (root._onYoutubeBrowsePage(player) && !player.isPlaying && !(player.position > 0)) return false;
 		if (lowerUrl.includes("x.com") || lowerUrl.includes("twitter.com") ||
 			lowerTitle.includes("x.com") || lowerTitle.includes("twitter.com") ||
 			lowerAlbum.includes("x.com") || lowerAlbum.includes("twitter.com")) {
@@ -1325,17 +1323,19 @@ Singleton {
 
 	// Memoized by node identity: a metadata refresh must not produce a new array, or the mixer's
 	// ScriptModel rebuilds its rows mid-drag and the active slider dies.
-	property var _mixerAppNodesCache: []
+	// The cache itself must not invalidate the binding that fills it.
+	readonly property var _mixerCache: ({ nodes: [] })
 	function _sameNodeList(a, b): bool {
 		if (a.length !== b.length) return false
 		for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
 		return true
 	}
 	readonly property var mixerAppNodes: {
-		const nodes = (Audio.outputAppNodes ?? []).filter(node => root._streamIsBound(node));
-		const byKey = ({});
+		const nodes = Audio.outputAppNodes ?? [];
+		const byKey = Object.create(null);
 		const order = [];
 		for (const node of nodes) {
+			if (!root._streamIsBound(node)) continue;
 			const key = root._streamAppKey(node);
 			if (!byKey[key]) {
 				byKey[key] = node;
@@ -1345,7 +1345,7 @@ Singleton {
 			}
 		}
 		const arr = order.map(key => byKey[key]);
-		return root._sameNodeList(arr, root._mixerAppNodesCache) ? root._mixerAppNodesCache : (root._mixerAppNodesCache = arr);
+		return root._sameNodeList(arr, root._mixerCache.nodes) ? root._mixerCache.nodes : (root._mixerCache.nodes = arr);
 	}
 
 	// The mixer row controls every stream behind its node: a game often plays through

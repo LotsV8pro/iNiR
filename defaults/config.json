@@ -1199,7 +1199,6 @@
         },
         "screenList": [],
         "blockedApps": [],
-        "timeout": 3000,
         "timeoutCritical": 0,
         "timeoutLow": 5000,
         "timeoutNormal": 7000
@@ -1567,6 +1566,7 @@
     },
     "idle": {
         "restTimeout": 120,
+        "restMedia": true,
         "screenOffTimeout": 300,
         "lockTimeout": 600,
         "suspendTimeout": 0,
