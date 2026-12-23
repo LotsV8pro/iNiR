@@ -46,6 +46,7 @@
   "Sort workspace names automatically or keep their creation order.": "Ordina automaticamente i nomi degli spazi di lavoro o mantieni l’ordine di creazione.",
   "Separator colour": "Colore dei separatori",
   "Jay uses RGB or RGBA hex colours. Use #00000000 for invisible separators.": "Jay usa colori esadecimali RGB o RGBA. Usa #00000000 per separatori invisibili.",
+  "Inactive border colour": "Colore del bordo inattivo",
   "Focused border colour": "Colore del bordo della finestra attiva",
   "Colour around the focused window; alpha is written last in RGBA.": "Colore attorno alla finestra attiva; in RGBA il valore alfa è l’ultimo.",
   "Draw Jay's own title bars. Turn off for a cleaner, minimal layout.": "Mostra le barre del titolo di Jay. Disattiva per una disposizione più pulita e minimale.",
@@ -4469,5 +4470,11 @@
   "Kind": "Tipo",
   "Start instant replay (30 s)": "Avvia replay istantaneo (30 s)",
   "Save last 30 seconds": "Salva gli ultimi 30 secondi",
-  "Instant replay": "Replay istantaneo"
+  "Instant replay": "Replay istantaneo",
+  "Refresh interval (seconds)": "Intervallo di aggiornamento (secondi)",
+  "Connections": "Connessioni",
+  "Previous page": "Pagina precedente",
+  "Hide when empty": "Nascondi se vuoto",
+  "Now Cards": "Schede lettori",
+  "Recent Cards": "File recenti"
 }

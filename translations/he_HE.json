@@ -46,6 +46,7 @@
   "Sort workspace names automatically or keep their creation order.": "מיון אוטומטי של שמות סביבות העבודה או שמירה על סדר יצירתן.",
   "Separator colour": "צבע מפרידים",
   "Jay uses RGB or RGBA hex colours. Use #00000000 for invisible separators.": "Jay משתמש בצבעי RGB או RGBA הקסדצימליים. יש להשתמש ב־#00000000 למפרידים בלתי נראים.",
+  "Inactive border colour": "צבע מסגרת לא פעילה",
   "Focused border colour": "צבע מסגרת החלון שבמיקוד",
   "Colour around the focused window; alpha is written last in RGBA.": "הצבע סביב החלון שבמיקוד; ב־RGBA ערך האלפא נכתב בסוף.",
   "Draw Jay's own title bars. Turn off for a cleaner, minimal layout.": "ציור שורות הכותרת של Jay עצמו. כיבוי יוצר פריסה נקייה ומינימלית יותר.",
@@ -4469,5 +4470,11 @@
   "Kind": "סוג",
   "Start instant replay (30 s)": "הפעלת הילוך חוזר (30 שנ׳)",
   "Save last 30 seconds": "שמירת 30 השניות האחרונות",
-  "Instant replay": "הילוך חוזר"
+  "Instant replay": "הילוך חוזר",
+  "Refresh interval (seconds)": "מרווח רענון (שניות)",
+  "Connections": "חיבורים",
+  "Previous page": "הדף הקודם",
+  "Hide when empty": "הסתר כשאין תוכן",
+  "Now Cards": "כרטיסי נגנים",
+  "Recent Cards": "קבצים אחרונים"
 }

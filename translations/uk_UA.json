@@ -46,6 +46,7 @@
   "Sort workspace names automatically or keep their creation order.": "Автоматично сортуйте назви робочих просторів або зберігайте порядок створення.",
   "Separator colour": "Колір роздільників",
   "Jay uses RGB or RGBA hex colours. Use #00000000 for invisible separators.": "Jay використовує шістнадцяткові кольори RGB або RGBA. Для невидимих роздільників укажіть #00000000.",
+  "Inactive border colour": "Колір неактивної рамки",
   "Focused border colour": "Колір рамки вікна у фокусі",
   "Colour around the focused window; alpha is written last in RGBA.": "Колір навколо вікна у фокусі; у RGBA альфа-канал указують останнім.",
   "Draw Jay's own title bars. Turn off for a cleaner, minimal layout.": "Показує власні заголовки вікон Jay. Вимкніть для лаконічнішого розташування.",
@@ -4469,5 +4470,11 @@
   "Kind": "Тип",
   "Start instant replay (30 s)": "Увімкнути миттєвий повтор (30 с)",
   "Save last 30 seconds": "Зберегти останні 30 секунд",
-  "Instant replay": "Миттєвий повтор"
+  "Instant replay": "Миттєвий повтор",
+  "Refresh interval (seconds)": "Інтервал оновлення (секунди)",
+  "Connections": "Під'єднання",
+  "Previous page": "Попередня сторінка",
+  "Hide when empty": "Ховати, якщо порожньо",
+  "Now Cards": "Картки плеєрів",
+  "Recent Cards": "Нещодавні файли"
 }
