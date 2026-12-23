@@ -1832,7 +1832,7 @@ Scope {
                     interval: 5000
                     repeat: true
                     running: videoWallpaper.visible && videoWallpaper.shouldPlay
-                    onTriggered: Wallpapers.noteVideoPosition(bgRoot.screenName, videoWallpaper.currentPosition())
+                    onTriggered: { if (typeof Wallpapers.noteVideoPosition === "function") Wallpapers.noteVideoPosition(bgRoot.screenName, videoWallpaper.currentPosition()) }
                 }
             }
 
