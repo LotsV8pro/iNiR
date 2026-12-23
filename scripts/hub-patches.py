@@ -167,13 +167,6 @@ PATCHES = [
         "new": "        return selected ? IrisStyle.tintFill(look.accent) : hovered ? IrisStyle.fillHover : IrisStyle.fill",
         "summary": "chosen chip fill in the widget accent",
     },
-    {
-        "id": "look-dark-plate",
-        "file": "widgets/IrisWidgetLook.qml",
-        "old": "        return widget.familyDesign && widget.forceDarkInk ? ColorUtils.mix(IrisStyle.text, IrisStyle.accent, 0.98)",
-        "new": "        return widget.familyDesign && widget.forceDarkInk ? ColorUtils.mix(IrisStyle.text, look.accent, 0.98)",
-        "summary": "dark plate carries the widget accent",
-    },
     # The quick controls' stack page, its rotate switch and its chips.
     {
         "id": "stack-page-fill",
@@ -230,25 +223,6 @@ PATCHES = [
         "summary": "FaceChoice takes an accent",
     },
     {
-        "id": "face-choice-edge",
-        "file": "widgets/FaceChoice.qml",
-        "old": "    border.color: IrisStyle.tintBorder(IrisStyle.accent)",
-        "new": "    border.color: IrisStyle.tintBorder(root.accent)",
-        "summary": "FaceChoice edge in the chip accent",
-    },
-    {
-        "id": "screentime-choice-accent",
-        "file": "widgets/IrisScreenTimeFace.qml",
-        "old": """        FaceChoice {
-            icon: "toggle_on"
-            label: Translation.tr("Turn on")""",
-        "new": """        FaceChoice {
-            icon: "toggle_on"
-            accent: root.accent
-            label: Translation.tr("Turn on")""",
-        "summary": "screen time chip in the widget accent",
-    },
-    {
         "id": "news-choice-accent",
         "file": "widgets/IrisNewsFace.qml",
         "old": """                FaceChoice {
@@ -260,25 +234,11 @@ PATCHES = [
     },
     # Today's marks: the solid fill under its own ink, as the month calendar and the week strip draw it.
     {
-        "id": "clock-today",
-        "file": "widgets/IrisClockFace.qml",
-        "old": '                color: weekday.today ? (root.nothing ? root.signal : IrisStyle.accentFill) : "transparent"',
-        "new": '                color: weekday.today ? (root.nothing ? root.signal : root.accent) : "transparent"',
-        "summary": "today in the week strip in the widget accent",
-    },
-    {
         "id": "calendar-today-fill",
         "file": "widgets/IrisCalendarFace.qml",
         "old": "    readonly property color todayFill: root.nothing ? root.signal : IrisStyle.accentFill",
         "new": "    readonly property color todayFill: root.nothing ? root.signal : root.accent",
         "summary": "today's bubble in the widget accent",
-    },
-    {
-        "id": "calendar-today-ink",
-        "file": "widgets/IrisCalendarFace.qml",
-        "old": "    readonly property color todayInk: root.nothing ? IrisStyle.onTintFor(root.signal) : IrisStyle.inkOnAccentFill",
-        "new": "    readonly property color todayInk: root.nothing ? IrisStyle.onTintFor(root.signal) : IrisStyle.onTintFor(root.accent)",
-        "summary": "ink on today's bubble follows its fill",
     },
     {
         "id": "agenda-today-fill",
@@ -287,13 +247,6 @@ PATCHES = [
         "new": "    readonly property color todayFill: root.nothing ? root.signal : root.accent",
         "summary": "today in the agenda in the widget accent",
     },
-    {
-        "id": "agenda-today-ink",
-        "file": "widgets/IrisAgendaFace.qml",
-        "old": "    readonly property color todayInk: root.nothing ? IrisStyle.onTintFor(root.signal) : IrisStyle.inkOnAccentFill",
-        "new": "    readonly property color todayInk: root.nothing ? IrisStyle.onTintFor(root.signal) : IrisStyle.onTintFor(root.accent)",
-        "summary": "ink on today's agenda mark follows its fill",
-    },
     # The plate of a widget with no face of its own read the session look, not the one its own screen seeded.
     {
         "id": "plate-screen-look",
@@ -301,13 +254,6 @@ PATCHES = [
         "old": "    readonly property var look: DesktopWidgetLook.look",
         "new": "    readonly property var look: DesktopWidgetLook.lookFor(plate.widget)",
         "summary": "plate reads its own screen's look",
-    },
-    {
-        "id": "plate-dark-ink",
-        "file": "widgets/IrisWidgetPlate.qml",
-        "old": "        : ColorUtils.applyAlpha(plate.surface.colorMode === \"dark\" ? ColorUtils.mix(IrisStyle.text, IrisStyle.accent, 0.98)",
-        "new": "        : ColorUtils.applyAlpha(plate.surface.colorMode === \"dark\" ? ColorUtils.mix(IrisStyle.text, plate.look.accent, 0.98)",
-        "summary": "dark plate carries the widget accent",
     },
     {
         "id": "size-grip-accent",
@@ -396,14 +342,6 @@ PATCHES = [
     Repeater {
         model: root.sources""",
         "summary": "Google card in Settings > Sources > Calendar",
-    },
-    {
-        "id": "settings-google-rows",
-        "file": "settings/IrisOptions.qml",
-        "old": '        { section: "sources", group: "Calendar", label: "Refresh every", path: "calendar.externalSync.refreshMinutes", visibleWhen: "calendar.externalSync.enable", kind: "range", fallback: 15, min: 5, max: 120, step: 5, unit: " min" },\n',
-        "new": '        { section: "sources", group: "Calendar", label: "Refresh every", path: "calendar.externalSync.refreshMinutes", visibleWhen: "calendar.externalSync.enable", kind: "range", fallback: 15, min: 5, max: 120, step: 5, unit: " min" },\n'
-        + GOOGLE_ROWS,
-        "summary": "Google push and import rows next to the feed ones",
     },
     # The microphone's edge glow turned through the shell's fixed spectrum on every screen, whatever picture sat
     # behind it. It now reads the wallpaper of the screen it lights: six points round that screen's edge, in the order
