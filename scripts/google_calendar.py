@@ -10,6 +10,7 @@ Commands (all JSON on stdout, errors JSON on stderr):
   list-calendars <token_path>                  -> {calendars:[{id,summary,accessRole}]}
   import <token_path> <calendar_id> <days>     -> {events:[...]} events resolved single, allday-aware
   create-event <token_path> <json>             -> {event:{id,htmlLink}}
+  delete-event <token_path> <event_id>         -> {ok:true}
   list-contacts <token_path>                   -> {contacts:[{name,birthday,emails,photo}]}
   refresh <token_path>                         -> writes new access token, {ok:true}
 """
@@ -347,6 +348,15 @@ def cmd_create_event(token_path, payload):
     print(json.dumps({"event": {"id": res.get("id", ""), "htmlLink": res.get("htmlLink", "")}}))
 
 
+def cmd_delete_event(token_path, event_id):
+    event_id = str(event_id or "").strip()
+    if not event_id:
+        print(json.dumps({"ok": False, "error": "empty_event_id"}), file=sys.stderr)
+        return
+    api("/calendars/primary/events/" + urllib.parse.quote(event_id, safe=""), token_path, method="DELETE")
+    print(json.dumps({"ok": True}))
+
+
 def cmd_list_contacts(token_path):
     """Every contact in the account, with birthday when the person has one.
 
@@ -436,6 +446,10 @@ def main():
         elif cmd == "create-event":
             payload = json.loads(sys.argv[3])
             cmd_create_event(sys.argv[2], payload)
+        elif cmd == "delete-event":
+            if len(sys.argv) < 4:
+                raise SystemExit("usage: delete-event <token_path> <event_id>")
+            cmd_delete_event(sys.argv[2], sys.argv[3])
         elif cmd == "list-contacts":
             cmd_list_contacts(sys.argv[2])
         else:

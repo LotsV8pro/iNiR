@@ -811,11 +811,13 @@ Singleton {
                 recurrence: payload.recurrence || "none"
             })
         ]
+        googlePushProcess.pendingEvent = payload
         googlePushProcess.running = true
         root._pushedEvents[eventKey] = true
     }
 
     property var _pushedEvents: ({})
+    property var _pushedGoogleIds: ({})
     property int _pushIndex: -1
     property var _pushQueue: []
     property bool _pushPending: false
@@ -823,6 +825,16 @@ Singleton {
     // Push locally created events to the user's Google Calendar.
     Connections {
         target: Events
+        function onEventRemoved(id: int): void {
+            if (!root.googlePushEnabled || !root.googleConnected) return
+            const googleId = root._pushedGoogleIds[String(id) ?? ""]
+            if (!googleId) return
+            delete root._pushedGoogleIds[String(id) ?? ""]
+            root._pushedGoogleIds = Object.assign({}, root._pushedGoogleIds)
+            googleDeleteProcess.rawArgs = ["/usr/bin/python3", root.googleScript, "delete-event",
+                root.googleTokenPath, googleId]
+            googleDeleteProcess.running = true
+        }
         function onEventAdded(event): void {
             if (!root.googlePushEnabled || !root.googleConnected) return
             root.pushGoogleEvent({
@@ -1076,9 +1088,29 @@ Singleton {
 
     Process {
         id: googlePushProcess
+        property var pendingEvent: null
+        stdout: SplitParser {
+            onRead: data => {
+                try {
+                    const parsed = JSON.parse(data)
+                    const gid = String(parsed?.event?.id ?? "")
+                    const ev = googlePushProcess.pendingEvent
+                    if (gid.length > 0 && ev) root._pushedGoogleIds[String(ev.id ?? "")] = gid
+                } catch (e) { /* partial */ }
+            }
+        }
         onExited: (exitCode) => {
             if (exitCode !== 0)
                 _log("Google push failed", exitCode)
+            googlePushProcess.pendingEvent = null
+        }
+    }
+
+    Process {
+        id: googleDeleteProcess
+        onExited: (exitCode) => {
+            if (exitCode !== 0)
+                _log("Google delete failed", exitCode)
         }
     }
 }

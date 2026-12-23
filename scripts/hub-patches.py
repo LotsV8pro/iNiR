@@ -29,9 +29,11 @@ GOOGLE_CARD = '''
     // from Google Cloud is enough (a TV and Limited Input one, or a Desktop one with its secret); the code asks once
     // and every surface that shows events follows.
     ColumnLayout {
+        id: googleCard
         Layout.fillWidth: true
         Layout.bottomMargin: Math.round(6 * root.d)
         spacing: Math.round(6 * root.d)
+        property bool showGuide: false
 
         RowLayout {
             Layout.fillWidth: true
@@ -58,6 +60,41 @@ GOOGLE_CARD = '''
             font.pixelSize: IrisStyle.typeFootnote
             color: IrisStyle.subtext
             elide: Text.ElideRight
+        }
+        // Step-by-step guide so the account can be linked without leaving the shell.
+        RowLayout {
+            Layout.fillWidth: true
+            IrisText {
+                Layout.fillWidth: true
+                text: Translation.tr("How to link Google Calendar")
+                font.pixelSize: IrisStyle.typeFootnote
+                color: IrisStyle.subtext
+            }
+            IrisButton {
+                text: googleCard.showGuide ? Translation.tr("Hide") : Translation.tr("Guide")
+                quiet: true
+                implicitHeight: Math.round(24 * root.d)
+                onClicked: googleCard.showGuide = !googleCard.showGuide
+            }
+        }
+        ColumnLayout {
+            id: eventGuide
+            Layout.fillWidth: true
+            visible: showGuide
+            spacing: 4 * root.d
+            IrisText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.pixelSize: IrisStyle.typeFootnote
+                color: IrisStyle.subtext
+                text: "1. console.cloud.google.com → New project.\n"
+                    + "2. APIs & Services → Library → enable Google Calendar API and People API.\n"
+                    + "3. OAuth consent screen → External → add your Google account as a Test user.\n"
+                    + "4. Credentials → Create credentials → OAuth client ID → TVs and Limited Input devices"
+                    + " (or Desktop app if you have a client secret).\n"
+                    + "5. Paste the Client ID (and Client secret for Desktop apps) above, then press Connect.\n"
+                    + "6. Open the code at google.com/device and allow Calendar + Contacts."
+            }
         }
 
         IrisField {
