@@ -68,7 +68,6 @@ AbstractBackgroundWidget {
     // "Wallpaper adaptive" means the picture under the widget, not the shell's scheme: the scheme is generated once
     // per wallpaper applied and belongs to the whole session, so this widget carried the colours of whichever screen
     // changed its wallpaper last — the one under the pointer, whatever stood behind the widget itself.
-    paletteFollowsWallpaper: !root.manualPalette
     readonly property string adaptivePrimaryRole: root.manualPalette ? root.widgetPrimaryRole : "wallpaper"
     readonly property string adaptiveSecondaryRole: root.manualPalette ? root.widgetSecondaryRole : "wallpaperSoft"
     readonly property string adaptiveTertiaryRole: root.manualPalette ? root.widgetTertiaryRole : "wallpaperDeep"
